@@ -236,6 +236,9 @@
     document.getElementById("dlg-beer").textContent = revealed[day];
     if (typeof dlg.showModal === "function") {
       // reviews.js (optional module) listens for this. Only revealed doors fire it.
+      // The data attributes let it catch up if it finishes loading while this is open.
+      dlg.setAttribute("data-day", day);
+      dlg.setAttribute("data-year", dataYear);
       try {
         document.dispatchEvent(new CustomEvent("beeradvent:door", { detail: { day: day, year: dataYear } }));
       } catch (e) { /* reviews are optional */ }

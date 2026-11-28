@@ -177,6 +177,8 @@ class ReviewsUI {
     dlg.insertBefore(this.box, dlg.querySelector("form"));
     this.box.hidden = true;
     document.addEventListener("beeradvent:door", (e) => this.open(e.detail));
+    // A door opened while the SDK was still downloading: catch up now.
+    if (dlg.open) this.open({ day: dlg.getAttribute("data-day"), year: dlg.getAttribute("data-year") });
   }
 
   // Each render belongs to one door opening; late async results for an
