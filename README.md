@@ -11,6 +11,9 @@ Dec 23).
   Home Screen for an app icon).
 - **Push alert:** the same daily job sends a push through [ntfy](https://ntfy.sh)
   to anyone subscribed to the private topic.
+- **Reviews (built, not live yet):** group members rate each revealed beer 1 to
+  5 stars with a comment, and see everyone else's reviews for a beer only after
+  posting their own. Off until the owner finishes the go-live checklist below.
 
 ## How it works
 
@@ -60,6 +63,77 @@ To preview the site, copy `site/*` next to the generated `revealed.json` and run
 - `date`: pretends it is that date. This publicly reveals beers up to that date
   until the next run, so avoid it once the real list is in.
 
+## Reviews
+
+Tapping an open door shows the beer and, below it, a Reviews section. First use
+asks for a display name and the group passcode. Data lives in Firestore in its
+own Firebase project; `firestore.rules` enforces every rule (passcode to join,
+own review only, no review before the reveal, others' reviews hidden until you
+post). See CLAUDE.md for the design.
+
+The page code is `site/reviews.js` (an ES module loading the Firebase JS SDK
+13.4.0 from the gstatic CDN, no build step). The web config is
+`site/firebase-config.js`. While that file still holds the `PASTE_` placeholder
+values, the reviews feature is completely off: no Reviews section and no
+Firebase network calls, so the page is exactly the plain calendar.
+
+Settings awaiting an owner decision sit at the top of `site/reviews.js`
+(`REVIEWS_CONFIG`) and are mirrored as functions at the top of
+`firestore.rules`. Change both together; a test fails if they disagree.
+
+### Go-live checklist (owner)
+
+1. Create a new Firebase project in the [Firebase console](https://console.firebase.google.com)
+   (the free Spark plan is enough; Google Analytics is not needed).
+2. Build, Authentication, Get started, Sign-in method: enable **Anonymous**.
+3. Build, Firestore Database, Create database: production mode, any US location.
+4. Project settings, General, Your apps, add a **Web** app (no Hosting). Copy the
+   `apiKey`, `authDomain`, `projectId` and `appId` values into
+   `site/firebase-config.js`, replacing the `PASTE_` placeholders. This config is
+   public by design; committing it is fine.
+5. Deploy the rules: Firestore Database, Rules tab, replace everything with the
+   contents of `firestore.rules`, Publish. (Or from this repo:
+   `sh scripts/firebase.sh login` then
+   `sh scripts/firebase.sh deploy --only firestore:rules --project YOUR_PROJECT_ID`.)
+6. Create the invite: run `python3 scripts/invite_hash.py`, type the group
+   passcode twice (nothing is echoed or saved), and copy the printed hash. In
+   Firestore Data, start a collection `invites`, set the Document ID to that
+   hash, add one field (for example `note`, string, `2026 group`), Save. The
+   passcode is case-insensitive and surrounding spaces are ignored.
+7. Optional admin (can delete any review): join on the site first, then find
+   your document in the `members` collection (look for your display name) and
+   copy its Document ID. Create a collection `admins` with a document whose ID
+   is that uid (any one field). Reload the site.
+8. Merge the `reviews` branch into `main`. The next 5 pm run deploys it.
+9. Smoke test on a real iPhone and a real Android phone, from the Home Screen
+   icon: join, post on a revealed beer, check a second person sees it only after
+   posting.
+
+### Test the reviews locally
+
+Needs Node (25 works), Python 3.11+, and Java for the emulators (the scripts use
+`JAVA_HOME`, or fall back to the JDK inside Android Studio).
+
+```
+npm ci
+npx playwright install chromium webkit   # once, for the browser tests
+npm run test:rules        # rules tests against the Firestore emulator
+npm run test:e2e          # real page in WebKit and Chromium against Auth + Firestore emulators
+npm run test:placeholder  # placeholder config: no reviews UI, no Firebase calls
+python3 -m unittest discover -s tests -v
+```
+
+Each `npm run test:*` starts and stops its own emulators. Phone-size screenshots
+from the e2e run land in `screenshots/` (gitignored).
+
+To click around by hand: `npm run emulators` in one terminal; in another,
+build a preview (`BEERS_URL=beers.example.txt python3 src/publish.py --out /tmp/preview --date 2025-12-05`,
+then copy `site/*` into `/tmp/preview` and run `python3 -m http.server 8000` there),
+and open `http://localhost:8000/?emulator=1`. Emulator mode only works on
+localhost or 127.0.0.1; the flag is ignored everywhere else. Use a past year
+(as above) so the rules treat the beers as revealed. To join, add an invite doc
+in the emulator (see `tests/js/e2e.test.mjs`, `resetData`).
+
 ## Good to know
 
 - GitHub can start scheduled runs several minutes late.
@@ -73,6 +147,13 @@ To preview the site, copy `site/*` next to the generated `revealed.json` and run
 - `src/send_beer.py`: list loading, shuffle, ntfy send
 - `src/publish.py`: writes `revealed.json` for the site
 - `site/`: the static web app and icons
+- `site/reviews.js`: reviews UI and Firebase calls (settings at the top)
+- `site/firebase-config.js`: Firebase web config (placeholder until go-live)
+- `firestore.rules`: the server-side rules for reviews
+- `firebase.json`: emulator ports (Auth 9099, Firestore 8085) and rules path
+- `package.json`, `package-lock.json`: dev-only tooling (firebase-tools, test libraries, Playwright)
 - `scripts/make_icons.py`: regenerates the icons
-- `tests/`: unit tests
+- `scripts/invite_hash.py`: turns the group passcode into the invite document id
+- `scripts/firebase.sh`: runs the pinned firebase-tools with Java set up
+- `tests/`: Python unit tests; `tests/js/`: rules, e2e and placeholder tests
 - `docs/TODO.md`: punch list

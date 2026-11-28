@@ -8,7 +8,16 @@ Walking skeleton: one daily job reads the list, sends tomorrow's beer to ntfy, a
 - [ ] Test Add to Home Screen on a real iPhone and a real Android phone.
 - [ ] Confirm the first scheduled (not manual) run fires.
 
+- [ ] Reviews go-live (owner): run the checklist in README.md, "Go-live checklist". Includes merging the `reviews` branch.
+- [ ] Reviews: owner decides EDIT_AFTER_POST (now true), COMMENT_MAX_CHARS (now 500), ADMIN_CAN_DELETE (now true), COMMENT_REQUIRED (now false). Change `REVIEWS_CONFIG` in `site/reviews.js` and the matching functions in `firestore.rules` together.
+- [ ] Reviews: smoke test on a real iPhone (Safari and Home Screen) and a real Android phone against the real Firebase project. Only emulated WebKit and Chromium were tested.
+- [ ] Look into scheduled runs starting around 04:30 to 04:50 UTC (Nov 26 to 28) instead of 23:00 UTC; doors may open hours after 5 pm Central.
+
 ## Parked (needs owner decision)
+
+- Reviews: a "change display name" button (rules already allow renaming; no UI yet).
+- Reviews: yearly archive view (data is already keyed by year).
+- Reviews: Firebase App Check or an API key referrer restriction to dsbrenna.github.io.
 
 - Stage 2: in-app push alerts from the web app.
 - Keep all 24 beers visible after December instead of emptying on Dec 31.
