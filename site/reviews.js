@@ -1,0 +1,430 @@
+// Beer Advent reviews: 1 to 5 stars and a comment per revealed beer.
+// Loaded by index.html as an ES module. index.html works without it.
+//
+// Safety: if site/firebase-config.js is missing or still the placeholder (and
+// emulator mode is off), this module stops before touching the page or the
+// network. No reviews UI appears and no Firebase SDK is downloaded.
+//
+// Emulator mode (local testing only): serve site/ on localhost or 127.0.0.1 and
+// add ?emulator=1. Auth and Firestore then point at the local emulators. On any
+// other hostname, including the public site, the flag is ignored.
+
+const REVIEWS_CONFIG = {
+  // ---- Awaiting owner decision. Each one is mirrored in firestore.rules,
+  // ---- which is what actually enforces it. Change both together.
+  EDIT_AFTER_POST: true,    // the author can edit their own stars and comment
+  COMMENT_MAX_CHARS: 500,   // longest comment, in characters
+  ADMIN_CAN_DELETE: true,   // uids listed in the admins collection can delete any review
+  COMMENT_REQUIRED: false,  // false means stars alone are enough to post
+  // ---- Fixed.
+  NAME_MAX_CHARS: 40,       // longest display name
+};
+
+const SDK = "https://www.gstatic.com/firebasejs/13.4.0"; // pinned; keep in step with package.json "firebase"
+const TIMEOUT_MS = 15000;
+const EMULATOR = { auth: "http://127.0.0.1:9099", firestoreHost: "127.0.0.1", firestorePort: 8085 };
+const EMULATOR_CONFIG = {
+  apiKey: "demo-api-key",
+  authDomain: "demo-beeradvent.firebaseapp.com",
+  projectId: "demo-beeradvent",
+  appId: "demo-app",
+};
+
+function emulatorMode() {
+  const h = location.hostname;
+  const local = h === "localhost" || h === "127.0.0.1" || h === "[::1]";
+  return local && new URLSearchParams(location.search).get("emulator") === "1";
+}
+
+function usableConfig(c) {
+  if (!c || typeof c !== "object") return false;
+  return ["apiKey", "authDomain", "projectId", "appId"].every(
+    (k) => typeof c[k] === "string" && c[k].length > 0 && !/PASTE_/.test(c[k])
+  );
+}
+
+// Passcode normalization: trim spaces and ignore case, so a phone keyboard that
+// capitalizes the first letter does not lock anyone out. scripts/invite_hash.py
+// must do exactly the same.
+async function inviteHash(passcode) {
+  const bytes = new TextEncoder().encode(passcode.trim().toLowerCase());
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function start() {
+  const emu = emulatorMode();
+  let config = EMULATOR_CONFIG;
+  if (!emu) {
+    try {
+      config = (await import("./firebase-config.js")).firebaseConfig;
+    } catch (e) {
+      return; // no config file: feature off
+    }
+    if (!usableConfig(config)) return; // placeholder: feature off
+  }
+  const dlg = document.getElementById("dlg");
+  if (!dlg || typeof dlg.showModal !== "function" || !window.crypto || !crypto.subtle) return;
+
+  let appMod, authMod, fsMod;
+  try {
+    [appMod, authMod, fsMod] = await Promise.all([
+      import(`${SDK}/firebase-app.js`),
+      import(`${SDK}/firebase-auth.js`),
+      import(`${SDK}/firebase-firestore.js`),
+    ]);
+  } catch (e) {
+    // Configured, but the SDK did not download (offline at page load, or blocked).
+    // Say so inside each opened door instead of failing silently.
+    showUnavailable(dlg);
+    return;
+  }
+  const app = appMod.initializeApp(config);
+  const auth = authMod.getAuth(app);
+  const db = fsMod.getFirestore(app);
+  if (emu) {
+    authMod.connectAuthEmulator(auth, EMULATOR.auth, { disableWarnings: true });
+    fsMod.connectFirestoreEmulator(db, EMULATOR.firestoreHost, EMULATOR.firestorePort);
+  }
+  new ReviewsUI(dlg, auth, authMod, db, fsMod, emu);
+}
+
+function showUnavailable(dlg) {
+  document.head.append(el("style", { text: STYLE }));
+  const box = el("section", { class: "rv", id: "rv", "aria-live": "polite" },
+    el("h2", { text: "Reviews" }),
+    el("p", { class: "err", role: "alert", text: "Reviews could not load. Check your connection, then reload the page." }));
+  dlg.insertBefore(box, dlg.querySelector("form"));
+}
+
+// ---------- small helpers ----------
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") e.className = v;
+      else if (k === "text") e.textContent = v;
+      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? "" : v);
+    }
+  }
+  for (const k of kids) if (k) e.append(k);
+  return e;
+}
+
+function starText(n) {
+  return "★".repeat(n) + "☆".repeat(5 - n);
+}
+
+function withTimeout(promise) {
+  let t;
+  const timer = new Promise((_, reject) => {
+    t = setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "timeout" })), TIMEOUT_MS);
+  });
+  return Promise.race([promise, timer]).finally(() => clearTimeout(t));
+}
+
+class OfflineError extends Error { constructor() { super("offline"); this.code = "offline"; } }
+function requireOnline() { if (navigator.onLine === false) throw new OfflineError(); }
+
+const STYLE = `
+dialog#dlg { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.rv { border-top: 1px solid var(--line); padding-top: 16px; margin: 0 0 20px; text-align: left; }
+.rv h2 { font-size: 1rem; font-weight: 600; margin: 0 0 8px; }
+.rv p { margin: 0 0 10px; }
+.rv .muted { color: var(--muted); font-size: .9rem; }
+.rv .err { color: var(--accent); font-size: .95rem; font-weight: 500; margin: 8px 0 0; }
+.rv .err:empty { display: none; }
+.rv form { text-align: left; margin: 0; }
+.rv label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
+.rv input[type=text], .rv input[type=password], .rv textarea {
+  width: 100%; font: inherit; font-size: 16px; color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px;
+}
+.rv textarea { min-height: 88px; resize: vertical; }
+.rv input:focus-visible, .rv textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rv .count { text-align: right; font-size: .8rem; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.rv .stars { display: flex; gap: 4px; }
+.rv .stars button { min-width: 44px; padding: 6px 0; font-size: 1.4rem; line-height: 1; color: var(--faint); }
+.rv .stars button.on { color: var(--accent); border-color: var(--accent); }
+.rv .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.rv button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.rv button.small { min-height: 36px; padding: 4px 12px; font-size: .9rem; }
+.rv .avg { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.rv .avg .big { font-size: 1.6rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.rv .avg .glyphs { color: var(--accent); letter-spacing: 1px; }
+.rv ul { list-style: none; margin: 0; padding: 0; }
+.rv li { padding: 10px 0; border-top: 1px solid var(--line); }
+.rv li .who { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+.rv li .who .glyphs { color: var(--accent); font-weight: 400; letter-spacing: 1px; white-space: nowrap; }
+.rv li .text { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv li .row { margin-top: 6px; }
+`;
+
+// ---------- UI ----------
+
+class ReviewsUI {
+  constructor(dlg, auth, authMod, db, fsMod, emu) {
+    Object.assign(this, { dlg, auth, A: authMod, db, F: fsMod, emu });
+    this.member = undefined; // undefined = not checked yet, null = not a member, else { name }
+    this.admin = false;
+    this.door = null;
+    this.token = 0;
+    document.head.append(el("style", { text: STYLE }));
+    this.box = el("section", { class: "rv", id: "rv", "aria-live": "polite" });
+    dlg.insertBefore(this.box, dlg.querySelector("form"));
+    this.box.hidden = true;
+    document.addEventListener("beeradvent:door", (e) => this.open(e.detail));
+  }
+
+  // Each render belongs to one door opening; late async results for an
+  // earlier door are dropped.
+  fresh(token) { return token === this.token; }
+
+  show(...kids) {
+    this.box.textContent = "";
+    this.box.append(el("h2", { text: "Reviews" }));
+    if (this.emu) this.box.append(el("p", { class: "muted", text: "Emulator mode (local test data)." }));
+    for (const k of kids) if (k) this.box.append(k);
+  }
+
+  open(detail) {
+    const day = Number(detail && detail.day);
+    const year = Number(detail && detail.year);
+    if (!(day >= 1 && day <= 24) || !(year >= 2000)) { this.box.hidden = true; return; }
+    this.door = { day, year };
+    this.box.hidden = false;
+    this.load();
+  }
+
+  reviewsCol() {
+    return this.F.collection(this.db, "years", String(this.door.year), "days", String(this.door.day), "reviews");
+  }
+  ownRef() {
+    return this.F.doc(this.reviewsCol(), this.auth.currentUser.uid);
+  }
+
+  async load() {
+    const token = ++this.token;
+    this.show(el("p", { class: "muted", text: "Loading reviews." }));
+    try {
+      await this.auth.authStateReady();
+      const user = this.auth.currentUser;
+      if (!user) { this.member = null; }
+      else if (this.member === undefined || this.member === null) {
+        requireOnline();
+        const snap = await withTimeout(this.F.getDoc(this.F.doc(this.db, "members", user.uid)));
+        this.member = snap.exists() ? { name: snap.data().name } : null;
+        if (this.member && REVIEWS_CONFIG.ADMIN_CAN_DELETE) {
+          const a = await withTimeout(this.F.getDoc(this.F.doc(this.db, "admins", user.uid)));
+          this.admin = a.exists();
+        }
+      }
+      if (!this.fresh(token)) return;
+      if (!this.member) { this.renderJoin(); return; }
+      requireOnline();
+      const own = await withTimeout(this.F.getDoc(this.ownRef()));
+      if (!this.fresh(token)) return;
+      if (!own.exists()) { this.renderForm(null); return; }
+      const all = await withTimeout(this.F.getDocs(this.reviewsCol()));
+      if (!this.fresh(token)) return;
+      this.renderList(all.docs.map((d) => ({ id: d.id, ...d.data() })));
+    } catch (e) {
+      if (!this.fresh(token)) return;
+      this.renderLoadError(e);
+    }
+  }
+
+  renderLoadError(e) {
+    const msg = e && e.code === "offline"
+      ? "You are offline, so reviews cannot load. Connect and try again."
+      : "Could not load reviews. Check your connection and try again.";
+    this.show(
+      el("p", { class: "err", role: "alert", text: msg }),
+      el("div", { class: "row" }, el("button", { type: "button", text: "Try again", onclick: () => this.load() }))
+    );
+  }
+
+  renderJoin() {
+    const err = el("p", { class: "err", role: "alert" });
+    const name = el("input", {
+      type: "text", id: "rv-name", name: "name", maxlength: String(REVIEWS_CONFIG.NAME_MAX_CHARS),
+      autocomplete: "nickname", autocapitalize: "words", required: true,
+    });
+    const pass = el("input", {
+      type: "password", id: "rv-pass", name: "passcode", autocomplete: "off",
+      autocapitalize: "off", autocorrect: "off", spellcheck: "false", required: true,
+    });
+    const btn = el("button", { type: "submit", class: "primary", text: "Join" });
+    const form = el("form", { novalidate: true },
+      el("label", { for: "rv-name", text: "Display name" }), name,
+      el("label", { for: "rv-pass", text: "Group passcode" }), pass,
+      el("div", { class: "row" }, btn), err);
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      const n = name.value.trim();
+      if (!n) { err.textContent = "Enter a display name."; name.focus(); return; }
+      if (!pass.value.trim()) { err.textContent = "Enter the group passcode."; pass.focus(); return; }
+      btn.disabled = true; btn.textContent = "Joining";
+      const token = this.token;
+      try {
+        requireOnline();
+        const hash = await inviteHash(pass.value);
+        if (!this.auth.currentUser) await withTimeout(this.A.signInAnonymously(this.auth));
+        const uid = this.auth.currentUser.uid;
+        await withTimeout(this.F.setDoc(this.F.doc(this.db, "members", uid), { name: n, invite: hash }));
+        this.member = { name: n };
+        this.admin = false;
+        if (REVIEWS_CONFIG.ADMIN_CAN_DELETE) {
+          try { this.admin = (await withTimeout(this.F.getDoc(this.F.doc(this.db, "admins", uid)))).exists(); } catch (e) { /* not fatal */ }
+        }
+        if (this.fresh(token)) this.load();
+      } catch (e) {
+        btn.disabled = false; btn.textContent = "Join";
+        if (e && e.code === "permission-denied") err.textContent = "That passcode is not right. Check it with the group and try again.";
+        else if (e && e.code === "offline") err.textContent = "You are offline. Connect and try again.";
+        else if (e && e.code === "auth/operation-not-allowed") err.textContent = "Reviews are not set up yet (sign-in is turned off).";
+        else err.textContent = "Could not join. Check your connection and try again.";
+      }
+    });
+    this.show(
+      el("p", { class: "muted", text: "Join to rate this beer and see what the group thought." }),
+      form
+    );
+  }
+
+  renderForm(existing) {
+    const editing = Boolean(existing);
+    let stars = editing ? existing.stars : 0;
+    const err = el("p", { class: "err", role: "alert" });
+    const starsLabel = el("div", { class: "muted", id: "rv-stars-label" });
+    const starBtns = [];
+    const paint = () => {
+      starBtns.forEach((b, i) => {
+        b.classList.toggle("on", i < stars);
+        b.setAttribute("aria-checked", String(i + 1 === stars));
+      });
+      starsLabel.textContent = stars ? `${stars} of 5 stars` : "Tap a star to rate.";
+    };
+    for (let i = 1; i <= 5; i++) {
+      starBtns.push(el("button", {
+        type: "button", role: "radio", "aria-label": i === 1 ? "1 star" : `${i} stars`,
+        text: "★", onclick: () => { stars = i; paint(); },
+      }));
+    }
+    const max = REVIEWS_CONFIG.COMMENT_MAX_CHARS;
+    const text = el("textarea", { id: "rv-comment", name: "comment", maxlength: String(max), rows: "3" });
+    if (editing) text.value = existing.comment || "";
+    const count = el("div", { class: "count" });
+    const recount = () => { count.textContent = `${text.value.length} / ${max}`; };
+    text.addEventListener("input", recount);
+    const submit = el("button", { type: "submit", class: "primary", text: editing ? "Save changes" : "Post review" });
+    const cancel = editing ? el("button", { type: "button", text: "Cancel", onclick: () => this.load() }) : null;
+    const form = el("form", { novalidate: true },
+      el("label", { id: "rv-stars-heading", text: "Your rating" }),
+      el("div", { class: "stars", role: "radiogroup", "aria-labelledby": "rv-stars-heading" }, ...starBtns),
+      starsLabel,
+      el("label", { for: "rv-comment", text: REVIEWS_CONFIG.COMMENT_REQUIRED ? "Comment" : "Comment (optional)" }),
+      text, count,
+      el("div", { class: "row" }, submit, cancel),
+      err);
+    paint(); recount();
+
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      err.textContent = "";
+      const comment = text.value.trim();
+      if (!(stars >= 1 && stars <= 5)) { err.textContent = "Pick 1 to 5 stars first."; return; }
+      if (REVIEWS_CONFIG.COMMENT_REQUIRED && !comment) { err.textContent = "Write a comment first."; return; }
+      if (comment.length > max) { err.textContent = `Keep the comment to ${max} characters or fewer.`; return; }
+      const label = submit.textContent;
+      submit.disabled = true; submit.textContent = editing ? "Saving" : "Posting";
+      const token = this.token;
+      const verb = editing ? "saved" : "posted";
+      try {
+        requireOnline();
+        const ts = this.F.serverTimestamp();
+        if (editing) {
+          await withTimeout(this.F.updateDoc(this.ownRef(), { name: this.member.name, stars, comment, updated: ts }));
+        } else {
+          await withTimeout(this.F.setDoc(this.ownRef(), {
+            uid: this.auth.currentUser.uid, name: this.member.name,
+            year: this.door.year, day: this.door.day, stars, comment, created: ts, updated: ts,
+          }));
+        }
+        if (this.fresh(token)) this.load();
+      } catch (e) {
+        submit.disabled = false; submit.textContent = label;
+        if (e && e.code === "offline") err.textContent = `You are offline. Your review was not ${verb}. Connect and try again.`;
+        else if (e && e.code === "timeout") err.textContent = `Could not reach the server, so your review is not confirmed as ${verb}. Check your connection, then try again.`;
+        else if (e && e.code === "permission-denied") err.textContent = `The server did not accept this review, so it was not ${verb}.`;
+        else err.textContent = `Your review was not ${verb}. Check your connection and try again.`;
+      }
+    });
+
+    this.show(
+      el("p", { class: "muted", text: `Posting as ${this.member.name}.` }),
+      editing ? null : el("p", { class: "muted", text: "Everyone else's reviews for this beer appear after you post yours." }),
+      form
+    );
+  }
+
+  renderList(reviews) {
+    const uid = this.auth.currentUser.uid;
+    const ms = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : 0);
+    reviews.sort((a, b) => ms(a.created) - ms(b.created));
+    const mine = reviews.find((r) => r.id === uid);
+    const n = reviews.length;
+    const avg = n ? reviews.reduce((s, r) => s + (Number(r.stars) || 0), 0) / n : 0;
+    const err = el("p", { class: "err", role: "alert" });
+
+    const items = reviews.map((r) => {
+      const s = Math.max(0, Math.min(5, Math.round(Number(r.stars) || 0)));
+      const buttons = [];
+      if (r.id === uid && REVIEWS_CONFIG.EDIT_AFTER_POST) {
+        buttons.push(el("button", { type: "button", class: "small", text: "Edit", onclick: () => this.renderForm(mine) }));
+      }
+      if (this.admin && REVIEWS_CONFIG.ADMIN_CAN_DELETE) {
+        buttons.push(el("button", { type: "button", class: "small", text: "Delete", onclick: () => this.remove(r, err) }));
+      }
+      return el("li", null,
+        el("div", { class: "who" },
+          el("span", { text: r.id === uid ? `${r.name} (you)` : String(r.name || "") }),
+          el("span", { class: "glyphs", "aria-label": `${s} of 5 stars`, text: starText(s) })),
+        r.comment ? el("div", { class: "text", text: r.comment }) : null,
+        buttons.length ? el("div", { class: "row" }, ...buttons) : null);
+    });
+
+    this.show(
+      el("div", { class: "avg" },
+        el("span", { class: "big", text: avg.toFixed(1) }),
+        el("span", { class: "glyphs", "aria-hidden": "true", text: starText(Math.round(avg)) }),
+        el("span", { class: "muted", text: `average from ${n} ${n === 1 ? "review" : "reviews"}` })),
+      el("ul", null, ...items),
+      el("div", { class: "row" }, el("button", { type: "button", class: "small", text: "Refresh", onclick: () => this.load() })),
+      err
+    );
+  }
+
+  async remove(r, err) {
+    if (!window.confirm(`Delete the review by ${r.name}? This cannot be undone.`)) return;
+    err.textContent = "";
+    try {
+      requireOnline();
+      await withTimeout(this.F.deleteDoc(this.F.doc(this.reviewsCol(), r.id)));
+      this.load();
+    } catch (e) {
+      err.textContent = e && e.code === "offline"
+        ? "You are offline. The review was not deleted."
+        : "The review was not deleted. Check your connection and try again.";
+    }
+  }
+}
+
+start().catch(() => {
+  // Feature failed to start (for example the SDK could not download).
+  // The calendar itself is unaffected.
+});

@@ -214,6 +214,7 @@
   var dlg = document.getElementById("dlg");
 
   var revealed = {};   // day -> beer, only from revealed.json
+  var dataYear = YEAR; // the year revealed.json says it is for
   var count = 0;
   var latest = 0;
   var loaded = false;
@@ -233,7 +234,13 @@
     if (!revealed[day]) return;
     document.getElementById("dlg-num").textContent = "Dec " + day;
     document.getElementById("dlg-beer").textContent = revealed[day];
-    if (typeof dlg.showModal === "function") dlg.showModal();
+    if (typeof dlg.showModal === "function") {
+      // reviews.js (optional module) listens for this. Only revealed doors fire it.
+      try {
+        document.dispatchEvent(new CustomEvent("beeradvent:door", { detail: { day: day, year: dataYear } }));
+      } catch (e) { /* reviews are optional */ }
+      dlg.showModal();
+    }
     else alert("Dec " + day + ": " + revealed[day]);
   }
 
@@ -350,6 +357,7 @@
           }
         });
         revealed = next;
+        if (data && Number(data.year) >= 2000) dataYear = Number(data.year);
         latest = max;
         count = n;
         loaded = true;
@@ -390,5 +398,6 @@
   load();
 })();
 </script>
+<script type="module" src="reviews.js"></script>
 </body>
 </html>

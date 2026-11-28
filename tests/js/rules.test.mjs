@@ -1,0 +1,374 @@
+// Firestore security rules tests. Run against the emulator:
+//   npm run test:rules
+// Uses made-up names only. Dates are chosen from the real clock (the emulator
+// uses its real request.time), so "revealed" and "unrevealed" are real checks.
+
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  initializeTestEnvironment,
+  assertSucceeds,
+  assertFails,
+} from "@firebase/rules-unit-testing";
+import {
+  doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, collection,
+  collectionGroup, query, where, serverTimestamp, Timestamp, setLogLevel,
+} from "firebase/firestore";
+
+setLogLevel("silent"); // denied writes are expected here; keep the output readable
+
+const RULES_PATH = new URL("../../firestore.rules", import.meta.url);
+const REVIEWS_JS = new URL("../../site/reviews.js", import.meta.url);
+const RULES = readFileSync(RULES_PATH, "utf8");
+
+const PASSCODE = "made up test passcode";
+const HASH = createHash("sha256").update(PASSCODE).digest("hex");
+const WRONG_HASH = createHash("sha256").update("not the passcode").digest("hex");
+
+// Reveal time for Dec `day` of `year`: 23:00 UTC on Dec day-1.
+const revealAt = (year, day) => Date.UTC(year, 11, day - 1, 23, 0, 0);
+const NOW = Date.now();
+// A year whose beers are all revealed (last year), and a day that is not yet revealed.
+const PAST_YEAR = new Date(NOW).getUTCFullYear() - 1;
+const FUTURE_YEAR = new Date(NOW).getUTCFullYear() + 1;
+const Y = String(PAST_YEAR);
+
+function envFor(projectId, rules) {
+  return initializeTestEnvironment({ projectId, firestore: { rules } });
+}
+
+let env;
+before(async () => { env = await envFor("demo-rules-main", RULES); });
+after(async () => { await env.cleanup(); });
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "invites", HASH), { note: "test invite" });
+    await setDoc(doc(db, "admins", "admin1"), { note: "test admin" });
+  });
+});
+
+const db = (uid) => env.authenticatedContext(uid).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+const NAMES = { alice: "Tester A", bob: "Tester B", carol: "Tester C", admin1: "Tester Admin" };
+
+async function join(uid, name = NAMES[uid]) {
+  await assertSucceeds(setDoc(doc(db(uid), "members", uid), { name, invite: HASH }));
+}
+function reviewRef(d, uid, year = Y, day = "5") {
+  return doc(d, "years", year, "days", day, "reviews", uid);
+}
+function reviewData(uid, over = {}, year = PAST_YEAR, day = 5) {
+  return {
+    uid, name: NAMES[uid], year, day, stars: 4, comment: "Nice and crisp.",
+    created: serverTimestamp(), updated: serverTimestamp(), ...over,
+  };
+}
+async function post(uid, year = Y, day = "5", over = {}) {
+  await assertSucceeds(setDoc(reviewRef(db(uid), uid, year, day), reviewData(uid, over, Number(year), Number(day))));
+}
+
+// ---------- config mirror ----------
+
+test("rules settings mirror REVIEWS_CONFIG in site/reviews.js", () => {
+  const js = readFileSync(REVIEWS_JS, "utf8");
+  const pick = (re, src) => { const m = src.match(re); assert.ok(m, "missing " + re); return m[1]; };
+  const pairs = [
+    ["EDIT_AFTER_POST", "editAfterPost"],
+    ["COMMENT_MAX_CHARS", "commentMaxChars"],
+    ["ADMIN_CAN_DELETE", "adminCanDelete"],
+    ["COMMENT_REQUIRED", "commentRequired"],
+    ["NAME_MAX_CHARS", "nameMaxChars"],
+  ];
+  for (const [jsKey, fn] of pairs) {
+    const jsVal = pick(new RegExp(jsKey + ":\\s*([\\w]+)"), js);
+    const ruleVal = pick(new RegExp("function " + fn + "\\(\\)\\s*\\{\\s*return\\s+(\\w+);"), RULES);
+    assert.equal(jsVal, ruleVal, `${jsKey} (${jsVal}) != ${fn}() (${ruleVal})`);
+  }
+});
+
+// ---------- joining ----------
+
+test("wrong passcode cannot join", async () => {
+  await assertFails(setDoc(doc(db("alice"), "members", "alice"), { name: "Tester A", invite: WRONG_HASH }));
+});
+
+test("right passcode can join", async () => {
+  await join("alice");
+  await assertSucceeds(getDoc(doc(db("alice"), "members", "alice")));
+});
+
+test("signed-out user cannot join", async () => {
+  await assertFails(setDoc(doc(anon(), "members", "alice"), { name: "Tester A", invite: HASH }));
+});
+
+test("cannot join as someone else's uid", async () => {
+  await assertFails(setDoc(doc(db("alice"), "members", "bob"), { name: "Tester B", invite: HASH }));
+});
+
+test("member doc validation: name bounds, invite format, no extra fields", async () => {
+  const m = (data) => setDoc(doc(db("alice"), "members", "alice"), data);
+  await assertFails(m({ name: "", invite: HASH }));
+  await assertFails(m({ name: "x".repeat(41), invite: HASH }));
+  await assertFails(m({ name: 7, invite: HASH }));
+  await assertFails(m({ name: "Tester A", invite: HASH.toUpperCase() }));
+  await assertFails(m({ name: "Tester A", invite: "../admins/alice" }));
+  await assertFails(m({ name: "Tester A" }));
+  await assertFails(m({ name: "Tester A", invite: HASH, admin: true }));
+  await assertSucceeds(m({ name: "x".repeat(40), invite: HASH }));
+});
+
+test("invites are not readable, listable or writable by clients", async () => {
+  await join("alice");
+  await assertFails(getDoc(doc(db("alice"), "invites", HASH)));
+  await assertFails(getDocs(collection(db("alice"), "invites")));
+  await assertFails(setDoc(doc(db("alice"), "invites", WRONG_HASH), { x: 1 }));
+  await assertFails(deleteDoc(doc(db("alice"), "invites", HASH)));
+});
+
+test("members: only your own doc is readable; rename ok; invite fixed; no delete", async () => {
+  await join("alice");
+  await join("bob");
+  await assertFails(getDoc(doc(db("alice"), "members", "bob")));
+  await assertFails(getDocs(collection(db("alice"), "members")));
+  await assertSucceeds(updateDoc(doc(db("alice"), "members", "alice"), { name: "Tester A2" }));
+  await assertFails(updateDoc(doc(db("alice"), "members", "alice"), { invite: WRONG_HASH }));
+  await assertFails(updateDoc(doc(db("alice"), "members", "bob"), { name: "Hijack" }));
+  await assertFails(deleteDoc(doc(db("alice"), "members", "alice")));
+});
+
+test("admins: own doc readable, nothing listable or writable", async () => {
+  await assertSucceeds(getDoc(doc(db("admin1"), "admins", "admin1")));
+  await assertSucceeds(getDoc(doc(db("alice"), "admins", "alice")));
+  await assertFails(getDoc(doc(db("alice"), "admins", "admin1")));
+  await assertFails(getDocs(collection(db("alice"), "admins")));
+  await assertFails(setDoc(doc(db("alice"), "admins", "alice"), { x: 1 }));
+});
+
+// ---------- writing reviews ----------
+
+test("non-member cannot write a review", async () => {
+  await assertFails(setDoc(reviewRef(db("carol"), "carol"), reviewData("carol")));
+});
+
+test("signed-out user cannot write a review", async () => {
+  await assertFails(setDoc(reviewRef(anon(), "alice"), reviewData("alice")));
+});
+
+test("member can write their own review for a revealed day", async () => {
+  await join("alice");
+  await post("alice");
+});
+
+test("cannot write someone else's review", async () => {
+  await join("alice");
+  await join("bob");
+  // Bob's doc id, Bob's uid field, written by Alice.
+  await assertFails(setDoc(reviewRef(db("alice"), "bob"), reviewData("bob")));
+  // Bob's doc id, Alice's data.
+  await assertFails(setDoc(reviewRef(db("alice"), "bob"), reviewData("alice")));
+  // Own doc id but uid field claims Bob.
+  await assertFails(setDoc(reviewRef(db("alice"), "alice"), reviewData("alice", { uid: "bob" })));
+});
+
+test("cannot use another member's display name", async () => {
+  await join("alice");
+  await assertFails(setDoc(reviewRef(db("alice"), "alice"), reviewData("alice", { name: "Tester B" })));
+});
+
+test("cannot review an unrevealed day (real request.time)", async () => {
+  await join("alice");
+  // Next year's Dec 1 is always in the future.
+  const fy = String(FUTURE_YEAR);
+  await assertFails(setDoc(reviewRef(db("alice"), "alice", fy, "1"), reviewData("alice", {}, FUTURE_YEAR, 1)));
+  // Every day of the current year that is not yet revealed by the real clock.
+  const cy = new Date(NOW).getUTCFullYear();
+  let checkedFuture = 0, checkedPast = 0;
+  for (let day = 1; day <= 24; day++) {
+    const at = revealAt(cy, day);
+    // Skip a minute either side of the boundary to avoid flakes.
+    if (Math.abs(at - Date.now()) < 60000) continue;
+    const ref = reviewRef(db("alice"), "alice", String(cy), String(day));
+    if (at > Date.now()) { await assertFails(setDoc(ref, reviewData("alice", {}, cy, day))); checkedFuture++; }
+    else { await assertSucceeds(setDoc(ref, reviewData("alice", {}, cy, day))); checkedPast++; }
+  }
+  assert.equal(checkedFuture + checkedPast >= 23, true);
+  console.log(`# current-year days checked: ${checkedPast} revealed (allowed), ${checkedFuture} unrevealed (denied)`);
+});
+
+test("day must be 1..24 in canonical form; year must be a 20xx year", async () => {
+  await join("alice");
+  for (const day of ["0", "25", "05", "-1", "x", "1.0"]) {
+    const n = Number(day);
+    await assertFails(setDoc(reviewRef(db("alice"), "alice", Y, day), reviewData("alice", {}, PAST_YEAR, Number.isFinite(n) ? n : 1)), "day " + day);
+  }
+  await assertFails(setDoc(reviewRef(db("alice"), "alice", "abcd", "5"), reviewData("alice")));
+  await assertFails(setDoc(reviewRef(db("alice"), "alice", "1999", "5"), reviewData("alice", {}, 1999, 5)));
+  await post("alice", Y, "24");
+  await post("alice", Y, "1");
+});
+
+test("year and day fields must match the path", async () => {
+  await join("alice");
+  await assertFails(setDoc(reviewRef(db("alice"), "alice"), reviewData("alice", { day: 6 })));
+  await assertFails(setDoc(reviewRef(db("alice"), "alice"), reviewData("alice", { year: PAST_YEAR + 1 })));
+  await assertFails(setDoc(reviewRef(db("alice"), "alice"), reviewData("alice", { day: "5" })));
+});
+
+test("field validation: stars, comment, extra and missing fields, timestamps", async () => {
+  await join("alice");
+  const w = (over) => setDoc(reviewRef(db("alice"), "alice"), reviewData("alice", over));
+  for (const stars of [0, 6, 3.5, "3", null, -1]) await assertFails(w({ stars }), "stars " + stars);
+  await assertFails(w({ comment: "x".repeat(501) }));
+  await assertFails(w({ comment: 42 }));
+  await assertFails(w({ extra: "nope" }));
+  const missing = reviewData("alice"); delete missing.comment;
+  await assertFails(setDoc(reviewRef(db("alice"), "alice"), missing));
+  await assertFails(w({ created: Timestamp.fromMillis(Date.UTC(2020, 0, 1)) }));
+  await assertFails(w({ updated: Timestamp.fromMillis(Date.UTC(2020, 0, 1)) }));
+  // Each on its own day, since a second setDoc on the same doc is an update.
+  for (const [day, stars] of [[7, 1], [8, 5]]) {
+    await assertSucceeds(setDoc(reviewRef(db("alice"), "alice", Y, String(day)), reviewData("alice", { stars }, PAST_YEAR, day)));
+  }
+});
+
+test("comment boundary: exactly the cap is allowed, empty allowed while COMMENT_REQUIRED is false", async () => {
+  await join("alice");
+  await assertSucceeds(setDoc(reviewRef(db("alice"), "alice"), reviewData("alice", { comment: "x".repeat(500) })));
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), "invites", HASH), {}));
+  await join("alice");
+  await assertSucceeds(setDoc(reviewRef(db("alice"), "alice"), reviewData("alice", { comment: "" })));
+});
+
+// ---------- reading reviews ----------
+
+test("cannot read others' reviews before posting your own, by get and by list", async () => {
+  await join("alice");
+  await join("bob");
+  await post("alice");
+  await assertFails(getDoc(reviewRef(db("bob"), "alice")));
+  await assertFails(getDocs(collection(db("bob"), "years", Y, "days", "5", "reviews")));
+  // Own (missing) review is still checkable, which is how the page decides what to show.
+  const own = await assertSucceeds(getDoc(reviewRef(db("bob"), "bob")));
+  assert.equal(own.exists(), false);
+});
+
+test("non-member and signed-out user cannot read reviews", async () => {
+  await join("alice");
+  await post("alice");
+  await assertFails(getDoc(reviewRef(db("carol"), "alice")));
+  await assertFails(getDocs(collection(db("carol"), "years", Y, "days", "5", "reviews")));
+  await assertFails(getDocs(collection(anon(), "years", Y, "days", "5", "reviews")));
+});
+
+test("after posting, the page's query (unfiltered list of one day) succeeds and returns both", async () => {
+  await join("alice");
+  await join("bob");
+  await post("alice");
+  await post("bob", Y, "5", { stars: 2, comment: "Not for me." });
+  // This is the exact query site/reviews.js runs: getDocs(collection(db, "years", y, "days", d, "reviews")).
+  const snapA = await assertSucceeds(getDocs(collection(db("alice"), "years", Y, "days", "5", "reviews")));
+  const snapB = await assertSucceeds(getDocs(collection(db("bob"), "years", Y, "days", "5", "reviews")));
+  assert.deepEqual(snapA.docs.map((d) => d.id).sort(), ["alice", "bob"]);
+  assert.equal(snapB.size, 2);
+  await assertSucceeds(getDoc(reviewRef(db("bob"), "alice")));
+});
+
+test("posting for one day does not unlock another day or another year", async () => {
+  await join("alice");
+  await join("bob");
+  await post("alice", Y, "5");
+  await post("alice", Y, "6");
+  await post("bob", Y, "5");
+  await assertFails(getDocs(collection(db("bob"), "years", Y, "days", "6", "reviews")));
+  await assertFails(getDoc(reviewRef(db("bob"), "alice", Y, "6")));
+  const otherYear = String(PAST_YEAR - 1);
+  await assertFails(getDocs(collection(db("bob"), "years", otherYear, "days", "5", "reviews")));
+});
+
+test("collection group and filtered cross-day queries are denied", async () => {
+  await join("alice");
+  await post("alice");
+  await assertFails(getDocs(collectionGroup(db("alice"), "reviews")));
+  await assertFails(getDocs(query(collectionGroup(db("alice"), "reviews"), where("uid", "==", "alice"))));
+});
+
+// ---------- edit and delete ----------
+
+test("edit rule: author may change stars, comment, name, updated; nothing else", async () => {
+  await join("alice");
+  await join("bob");
+  await post("alice");
+  const ref = reviewRef(db("alice"), "alice");
+  await assertSucceeds(updateDoc(ref, { stars: 5, comment: "Better on a second try.", updated: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { stars: 5 })); // updated must be refreshed
+  await assertFails(updateDoc(ref, { stars: 9, updated: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { comment: "x".repeat(501), updated: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { uid: "bob", updated: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { year: PAST_YEAR - 1, updated: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { day: 6, updated: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { created: serverTimestamp(), updated: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { extra: 1, updated: serverTimestamp() }));
+  // Someone else cannot edit it, even after posting their own.
+  await post("bob");
+  await assertFails(updateDoc(reviewRef(db("bob"), "alice"), { stars: 1, updated: serverTimestamp() }));
+  // A second create on top of an existing review is an update, so it obeys the edit rule too.
+  await assertFails(setDoc(ref, reviewData("alice", { stars: 1 })));
+});
+
+test("name on a review follows a rename", async () => {
+  await join("alice");
+  await post("alice");
+  await assertSucceeds(updateDoc(doc(db("alice"), "members", "alice"), { name: "Tester A2" }));
+  const ref = reviewRef(db("alice"), "alice");
+  await assertFails(updateDoc(ref, { stars: 3, updated: serverTimestamp() })); // old name no longer matches
+  await assertSucceeds(updateDoc(ref, { name: "Tester A2", stars: 3, updated: serverTimestamp() }));
+});
+
+test("admin delete: admin may delete any review; others, including the author, may not", async () => {
+  await join("alice");
+  await join("bob");
+  await post("alice");
+  await post("bob");
+  await assertFails(deleteDoc(reviewRef(db("bob"), "alice")));
+  await assertFails(deleteDoc(reviewRef(db("alice"), "alice")));
+  await assertSucceeds(deleteDoc(reviewRef(db("admin1"), "alice")));
+  let stillThere;
+  await env.withSecurityRulesDisabled(async (ctx) => { stillThere = (await getDoc(reviewRef(ctx.firestore(), "alice"))).exists(); });
+  assert.equal(stillThere, false);
+});
+
+// ---------- the two awaiting-owner switches, flipped ----------
+
+test("with EDIT_AFTER_POST false, edits are denied", async () => {
+  const rules = RULES.replace("function editAfterPost() { return true; }", "function editAfterPost() { return false; }");
+  assert.notEqual(rules, RULES);
+  const e2 = await envFor("demo-rules-noedit", rules);
+  try {
+    await e2.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "invites", HASH), {}));
+    const d = e2.authenticatedContext("alice").firestore();
+    await assertSucceeds(setDoc(doc(d, "members", "alice"), { name: "Tester A", invite: HASH }));
+    await assertSucceeds(setDoc(reviewRef(d, "alice"), reviewData("alice")));
+    await assertFails(updateDoc(reviewRef(d, "alice"), { stars: 1, updated: serverTimestamp() }));
+  } finally { await e2.clearFirestore(); await e2.cleanup(); }
+});
+
+test("with ADMIN_CAN_DELETE false, admins cannot delete", async () => {
+  const rules = RULES.replace("function adminCanDelete() { return true; }", "function adminCanDelete() { return false; }");
+  assert.notEqual(rules, RULES);
+  const e2 = await envFor("demo-rules-nodelete", rules);
+  try {
+    await e2.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "invites", HASH), {});
+      await setDoc(doc(ctx.firestore(), "admins", "admin1"), {});
+    });
+    const d = e2.authenticatedContext("alice").firestore();
+    await assertSucceeds(setDoc(doc(d, "members", "alice"), { name: "Tester A", invite: HASH }));
+    await assertSucceeds(setDoc(reviewRef(d, "alice"), reviewData("alice")));
+    await assertFails(deleteDoc(reviewRef(e2.authenticatedContext("admin1").firestore(), "alice")));
+  } finally { await e2.clearFirestore(); await e2.cleanup(); }
+});

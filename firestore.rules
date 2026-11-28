@@ -1,0 +1,125 @@
+rules_version = '2';
+
+// Beer Advent reviews. See CLAUDE.md ("Reviews: rules design") for the why.
+//
+// Data layout:
+//   invites/{sha256 of the normalized group passcode}   created by the owner in the console
+//   members/{uid}        { name, invite }                one per device (anonymous auth uid)
+//   admins/{uid}         any fields                      created by the owner in the console
+//   years/{year}/days/{day}/reviews/{uid}
+//                        { uid, name, year, day, stars, comment, created, updated }
+//
+// Anything not matched below is denied.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- Settings. These MIRROR REVIEWS_CONFIG in site/reviews.js. ----
+    // Change both together; tests/js/rules.test.mjs fails if they disagree.
+    function editAfterPost() { return true; }     // EDIT_AFTER_POST (awaiting owner)
+    function commentMaxChars() { return 500; }    // COMMENT_MAX_CHARS (awaiting owner)
+    function adminCanDelete() { return true; }    // ADMIN_CAN_DELETE (awaiting owner)
+    function commentRequired() { return false; }  // COMMENT_REQUIRED (awaiting owner)
+    function nameMaxChars() { return 40; }        // NAME_MAX_CHARS
+
+    function signedIn() { return request.auth != null; }
+    function isMember() {
+      return signedIn() && exists(/databases/$(database)/documents/members/$(request.auth.uid));
+    }
+    function memberName() {
+      return get(/databases/$(database)/documents/members/$(request.auth.uid)).data.name;
+    }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function validName(n) {
+      return n is string && n.size() >= 1 && n.size() <= nameMaxChars();
+    }
+
+    // Passcode gate. Clients can never read or write invites; rules can still
+    // check existence. The hash must be exactly 64 lowercase hex characters so
+    // the value cannot reshape the path passed to exists().
+    match /invites/{hash} {
+      allow read, write: if false;
+    }
+
+    match /members/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'invite'])
+        && request.resource.data.keys().hasAll(['name', 'invite'])
+        && validName(request.resource.data.name)
+        && request.resource.data.invite is string
+        && request.resource.data.invite.matches('^[0-9a-f]{64}$')
+        && exists(/databases/$(database)/documents/invites/$(request.resource.data.invite));
+      // A member may rename themselves; the invite they joined with is fixed.
+      allow update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && validName(request.resource.data.name);
+      allow list, delete: if false;
+    }
+
+    // Admin list is owner-managed. A user may check only whether they are one.
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    match /years/{year}/days/{day}/reviews/{uid} {
+      // Canonical path segments only, so "05" and "5" cannot be two slots.
+      function validPath() {
+        return year.matches('^20[0-9][0-9]$')
+          && day.matches('^([1-9]|1[0-9]|2[0-4])$');
+      }
+      // Beer for Dec D is revealed at 23:00 UTC on Dec D-1 (5 pm Central),
+      // the same rule as LEAD_DAYS = 1 and openAt() in site/index.html.
+      function revealed() {
+        return request.time >= timestamp.date(int(year), 12, int(day)) - duration.value(1, 'h');
+      }
+      function postedHere() {
+        return exists(/databases/$(database)/documents/years/$(year)/days/$(day)/reviews/$(request.auth.uid));
+      }
+      function validFields(d) {
+        return d.stars is int && d.stars >= 1 && d.stars <= 5
+          && d.comment is string
+          && d.comment.size() <= commentMaxChars()
+          && (!commentRequired() || d.comment.size() >= 1)
+          && validName(d.name)
+          && d.name == memberName();
+      }
+
+      // Your own review: always readable by you (so the page can ask "have I posted?").
+      // Everyone else's: readable only once your own review for this year and day exists.
+      allow get: if isMember() && validPath()
+        && (request.auth.uid == uid || postedHere());
+      // The page runs an unfiltered query on this one collection. The rule
+      // depends only on path variables, so it is provable for that query.
+      allow list: if isMember() && validPath() && postedHere();
+
+      allow create: if isMember()
+        && validPath()
+        && request.auth.uid == uid
+        && revealed()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'year', 'day', 'stars', 'comment', 'created', 'updated'])
+        && request.resource.data.keys().hasAll(['uid', 'name', 'year', 'day', 'stars', 'comment', 'created', 'updated'])
+        && request.resource.data.uid == uid
+        && request.resource.data.year == int(year)
+        && request.resource.data.day == int(day)
+        && request.resource.data.created == request.time
+        && request.resource.data.updated == request.time
+        && validFields(request.resource.data);
+
+      allow update: if editAfterPost()
+        && isMember()
+        && validPath()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'stars', 'comment', 'updated'])
+        && request.resource.data.updated == request.time
+        && validFields(request.resource.data);
+
+      allow delete: if adminCanDelete() && isAdmin();
+    }
+  }
+}

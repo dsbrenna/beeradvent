@@ -1,0 +1,18 @@
+{
+  "name": "beeradvent-dev",
+  "private": true,
+  "description": "Dev tooling only (Firebase emulators and tests for the reviews feature). The site itself has no build step.",
+  "type": "module",
+  "scripts": {
+    "emulators": "sh scripts/firebase.sh emulators:start --project demo-beeradvent",
+    "test:rules": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only firestore \"node --test --test-concurrency=1 tests/js/rules.test.mjs\"",
+    "test:e2e": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only auth,firestore \"node --test --test-concurrency=1 tests/js/e2e.test.mjs\"",
+    "test:placeholder": "node --test --test-concurrency=1 tests/js/placeholder.test.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.4.0",
+    "firebase-tools": "15.37.0",
+    "playwright": "1.65.1"
+  }
+}

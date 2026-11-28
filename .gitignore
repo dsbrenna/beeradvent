@@ -14,3 +14,17 @@ venv/
 .idea/
 .vscode/
 _site/
+
+# Node / Firebase emulator tooling (reviews feature)
+node_modules/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+database-debug.log*
+pubsub-debug.log*
+*-debug.log
+.firebase/
+test-results/
+playwright-report/
+# Screenshots from the end-to-end run (phone viewport)
+screenshots/
