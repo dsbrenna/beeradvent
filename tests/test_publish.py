@@ -43,17 +43,43 @@ class PublishTests(unittest.TestCase):
 
     def test_reveal_counts(self):
         cases = {
-            # One day ahead: the Nov 30 run reveals Dec 1, the Dec 23 run reveals Dec 24.
-            "2026-11-29": 0, "2026-11-30": 1, "2026-12-01": 2, "2026-12-10": 11,
-            "2026-12-23": 24, "2026-12-24": 24, "2026-12-30": 24,
-            "2026-12-31": 0, "2027-01-15": 0,
+            # Two days ahead: the Nov 29 run reveals Dec 1, the Dec 22 run reveals Dec 24.
+            # run date: (days revealed, year in the file)
+            "2026-11-27": (0, 2026), "2026-11-28": (0, 2026),
+            "2026-11-29": (1, 2026), "2026-11-30": (2, 2026), "2026-12-01": (3, 2026),
+            "2026-12-10": (12, 2026), "2026-12-22": (24, 2026), "2026-12-23": (24, 2026),
+            "2026-12-24": (24, 2026), "2026-12-29": (24, 2026),
+            # Year end unchanged from the one-day lead: full through the Dec 30 run,
+            # empty from the Dec 31 run.
+            "2026-12-30": (24, 2026), "2026-12-31": (0, 2027), "2027-01-15": (0, 2027),
         }
-        for d, n in cases.items():
+        for d, (n, year) in cases.items():
             with self.subTest(date=d):
                 _, data = self.publish(d)
                 self.assertEqual([x["day"] for x in data["days"]], list(range(1, n + 1)))
-                self.assertEqual(data["year"], (date.fromisoformat(d) + timedelta(days=1)).year)
+                self.assertEqual(data["year"], year)
                 self.assertIn("updated", data)
+
+    def test_publish_and_announce_agree_on_key_dates(self):
+        # run date: (days on the site, beer announced or None)
+        cases = {
+            "2026-11-28": (0, None), "2026-11-29": (1, 1), "2026-11-30": (2, 2),
+            "2026-12-22": (24, 24), "2026-12-23": (24, None), "2026-12-24": (24, None),
+        }
+        for d, (n, announced) in cases.items():
+            with self.subTest(date=d):
+                _, data = self.publish(d)
+                self.assertEqual(len(data["days"]), n)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"NTFY_TOPIC": "x"}):
+                    code = send_beer.main(["--date", d, "--dry-run"])
+                self.assertEqual(code, 0)
+                if announced is None:
+                    self.assertIn("nothing to send", out.getvalue())
+                else:
+                    beer = data["days"][announced - 1]["beer"]
+                    self.assertIn(f"Beer for Dec {announced} (in two days): {beer}", out.getvalue())
+                    self.assertEqual(data["days"][-1]["day"], announced)
 
     def test_revealed_beers_match_send_beer(self):
         for d in ("2026-12-01", "2026-12-10", "2026-12-24"):
@@ -63,15 +89,15 @@ class PublishTests(unittest.TestCase):
                     out = io.StringIO()
                     with contextlib.redirect_stdout(out), \
                             mock.patch.dict(os.environ, {"NTFY_TOPIC": "x"}):
-                        code = send_beer.main(["--date", (date(2026, 12, entry["day"]) - timedelta(days=1)).isoformat(), "--dry-run"])
+                        code = send_beer.main(["--date", (date(2026, 12, entry["day"]) - timedelta(days=send_beer.LEAD_DAYS)).isoformat(), "--dry-run"])
                     self.assertEqual(code, 0)
-                    self.assertIn(f"Tomorrow's beer (Dec {entry['day']}): {entry['beer']}", out.getvalue())
+                    self.assertIn(f"Beer for Dec {entry['day']} (in two days): {entry['beer']}", out.getvalue())
 
     def test_no_peek_mid_month(self):
         text, data = self.publish("2026-12-10")
         revealed = {x["beer"] for x in data["days"]}
         hidden = [b for b in BEERS if b not in revealed]
-        self.assertEqual(len(hidden), 13)  # Dec 10 run reveals days 1 to 11
+        self.assertEqual(len(hidden), 12)  # Dec 10 run reveals days 1 to 12
         for beer in hidden:
             self.assertNotIn(beer, text)
         self.assertEqual(set(data.keys()), {"year", "updated", "days"})

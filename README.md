@@ -3,9 +3,9 @@ Tier 1: Prototype / experiment (fun project)
 # Beer Advent
 
 A beer advent calendar. 24 beers are shuffled once for the year, and one is
-revealed for each day from Dec 1 to Dec 24. Each beer is revealed one day ahead,
-at about 5:00 pm Central the evening before (Dec 1's beer on Nov 30, Dec 24's on
-Dec 23).
+revealed for each day from Dec 1 to Dec 24. Each beer is revealed two days ahead,
+at about 5:00 pm Central, so there is time to chill it (Dec 1's beer on Nov 29,
+Dec 24's on Dec 22).
 
 - **Web app:** https://dsbrenna.github.io/beeradvent/ (open on a phone, then Add to
   Home Screen for an app icon).
@@ -16,9 +16,10 @@ Dec 23).
 
 One scheduled GitHub Action (`.github/workflows/daily.yml`, 23:00 UTC daily):
 
-1. `src/send_beer.py` reads the list, picks tomorrow's beer, and posts it to ntfy.
+1. `src/send_beer.py` reads the list, picks the beer for two days from now, and
+   posts it to ntfy (for example "Beer for Dec 1 (in two days): ...").
 2. `src/publish.py` writes `revealed.json` containing only the days up to
-   tomorrow, and the job deploys `site/` plus that file to GitHub Pages.
+   two days from now, and the job deploys `site/` plus that file to GitHub Pages.
 
 The full list is NOT in this repo. It lives at a private URL stored in the
 `BEERS_URL` repository secret, so nobody can peek ahead from the public code or
@@ -64,8 +65,9 @@ To preview the site, copy `site/*` next to the generated `revealed.json` and run
 
 - GitHub can start scheduled runs several minutes late.
 - GitHub turns off scheduled workflows after 60 days without repo activity.
-- The site goes back to empty with the Dec 31 run (the reveal rule is December
-  only, and it looks one day ahead).
+- The site goes back to empty with the Dec 31 run. All 24 stay up through the
+  Dec 30 run (`publish.py` holds the reveal date at Dec 31 so the two-day lead
+  does not empty the site a day early).
 - The year is fixed as 2026 in `site/index.html`.
 
 ## Files

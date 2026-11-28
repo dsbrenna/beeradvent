@@ -164,7 +164,7 @@
 
   <main class="grid" id="grid" aria-label="Calendar doors"></main>
 
-  <footer>Each beer is revealed at 5:00 pm Central the day before.</footer>
+  <footer>Each beer is revealed at 5:00 pm Central two days before its day, so there is time to chill it.</footer>
 
   <section class="hint hidden" id="hint">
     <p id="hint-ios">To add this to your home screen on iPhone, open it in Safari, tap Share, then Add to Home Screen.</p>
@@ -185,11 +185,17 @@
   var DAYS = 24;
   var HOUR = 3600000;
   var DAY_MS = 86400000;
+  var LEAD_DAYS = 2; // same as LEAD_DAYS in src/send_beer.py
 
-  // Door N (the beer for Dec N) opens at 5:00 pm Central on Dec N-1.
-  // Late November and December are CST (UTC-6), so that is 23:00 UTC on Dec N-1.
-  // Date.UTC rolls Dec 0 back to Nov 30 for door 1.
-  function openAt(day) { return new Date(Date.UTC(YEAR, 11, day - 1, 23, 0, 0)); }
+  // Door N (the beer for Dec N) opens at 5:00 pm Central on Dec N-2.
+  // Late November and December are CST (UTC-6), so that is 23:00 UTC on Dec N-2.
+  // Date.UTC rolls Dec 0 and Dec -1 back to Nov 30 and Nov 29 for doors 2 and 1.
+  function openAt(day) { return new Date(Date.UTC(YEAR, 11, day - LEAD_DAYS, 23, 0, 0)); }
+  // "Nov 29", "Dec 3": the Central date a door opens on (23:00 UTC is 5 pm the same date).
+  function openDateLabel(day) {
+    var o = openAt(day);
+    return (o.getUTCMonth() === 10 ? "Nov " : "Dec ") + o.getUTCDate();
+  }
 
   // Optional ?now=ISO-time overrides the clock for previews. It only affects
   // labels and countdowns; which doors are open still comes from revealed.json.
@@ -252,6 +258,7 @@
         var when = "";
         if (day === today) { cls += " today"; when = ", today"; }
         else if (day === today + 1) { cls += " next"; when = ", tomorrow"; }
+        else if (day === today + 2) { when = ", day after tomorrow"; }
         el.type = "button";
         el.className = cls;
         el.setAttribute("aria-label", "December " + day + when + ": " + beer);
@@ -304,11 +311,15 @@
     } else if (d >= 1) {
       if (revealed[d]) items.push(entry("Today, Dec " + d, revealed[d], "", "key"));
       else items.push(entry("Today, Dec " + d, "", "Updating, check back in a few minutes."));
-      if (d < DAYS && revealed[d + 1]) items.push(entry("Tomorrow, Dec " + (d + 1), revealed[d + 1], "", "minor"));
+      if (d + 1 <= DAYS && revealed[d + 1]) items.push(entry("Tomorrow, Dec " + (d + 1), revealed[d + 1], "", "minor"));
+      if (d + 2 <= DAYS && revealed[d + 2]) items.push(entry("Day after tomorrow, Dec " + (d + 2), revealed[d + 2], "", "minor"));
     } else if (revealed[1]) {
-      items.push(entry(d === 0 ? "Tomorrow, Dec 1" : "Dec 1", revealed[1], "", "key"));
+      // Before Dec 1: d is 0 on Nov 30, -1 on Nov 29.
+      var rel = function (k) { return k - d === 1 ? "Tomorrow, " : k - d === 2 ? "Day after tomorrow, " : ""; };
+      items.push(entry(rel(1) + "Dec 1", revealed[1], "", "key"));
+      if (revealed[2]) items.push(entry(rel(2) + "Dec 2", revealed[2], "", "minor"));
     } else {
-      items.push(entry("", "", "The first beer is revealed Nov 30 at 5:00 pm Central."));
+      items.push(entry("", "", "The first beer is revealed Nov 29 at 5:00 pm Central."));
     }
     hero.textContent = "";
     items.forEach(function (el) { hero.appendChild(el); });
@@ -322,8 +333,7 @@
     var next = latest + 1;
     var ms = openAt(next).getTime() - nowMs();
     if (ms <= 0) { statusEl.textContent = "Door " + next + " is due. Updating, check back in a few minutes."; return; }
-    var at = next === 1 ? "Nov 30" : "Dec " + (next - 1);
-    statusEl.textContent = "Door " + next + " opens in " + countdown(ms) + " (" + at + ", 5:00 pm Central).";
+    statusEl.textContent = "Door " + next + " opens in " + countdown(ms) + " (" + openDateLabel(next) + ", 5:00 pm Central).";
   }
 
   var lastDay = null;

@@ -13,7 +13,7 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from send_beer import (
     DAYS,
@@ -28,6 +28,21 @@ from send_beer import (
 )
 
 FILENAME = "revealed.json"
+
+
+def publish_target(run_date):
+    """The calendar date the site should show as reached on run_date.
+
+    Normally run_date + LEAD_DAYS. Near year end that would roll into January
+    a day or more early and empty the site before Dec 31, so it is held at Dec 31
+    until the Dec 31 run itself. That keeps the year-end behavior the same as with
+    a one-day lead: all 24 shown through the Dec 30 run, empty from the Dec 31 run.
+    """
+    target = reveal_date(run_date)
+    dec31 = date(run_date.year, 12, 31)
+    if run_date < dec31 < target:
+        return dec31
+    return target
 
 
 def revealed_count(target):
@@ -63,7 +78,7 @@ def run(argv=None):
 
     run_date = args.date or today_chicago()
     # Beers are revealed LEAD_DAYS ahead, so reveal as if it were already that day.
-    target = reveal_date(run_date)
+    target = publish_target(run_date)
     count = revealed_count(target)
     # Validate the list (exactly 24) even when nothing is revealed, so a broken
     # list fails loudly in November instead of on Dec 1.
