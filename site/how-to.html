@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How to use Beer Advent</title>
+<meta name="description" content="How to use the Beer Advent calendar and rate the beers.">
+<meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151413" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+<style>
+  :root {
+    --bg: #f7f6f3;
+    --surface: #ffffff;
+    --text: #1c1a17;
+    --muted: #6b665f;
+    --faint: #a29d95;
+    --line: #e2dfd9;
+    --accent: #a8430f;
+    --on-accent: #ffffff;
+    --radius: 8px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151413;
+      --surface: #1f1d1b;
+      --text: #ece9e4;
+      --muted: #a09a92;
+      --faint: #6a655e;
+      --line: #34312d;
+      --accent: #e8955a;
+      --on-accent: #1a1208;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+    color: var(--text);
+    background: var(--bg);
+    padding:
+      calc(env(safe-area-inset-top) + 24px)
+      calc(env(safe-area-inset-right) + 16px)
+      calc(env(safe-area-inset-bottom) + 32px)
+      calc(env(safe-area-inset-left) + 16px);
+  }
+  .wrap { max-width: 680px; margin: 0 auto; }
+  header { margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 1.5rem; font-weight: 650; line-height: 1.2; }
+  .sub { margin: 4px 0 0; color: var(--muted); font-size: .95rem; }
+  a { color: var(--accent); }
+  .back { display: inline-block; margin-bottom: 16px; font-size: .95rem; }
+  nav { margin-bottom: 20px; }
+  nav ul { margin: 0; padding-left: 20px; }
+  nav li { margin: 2px 0; }
+  section {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    margin-bottom: 12px;
+  }
+  h2 { margin: 0 0 8px; font-size: 1.1rem; font-weight: 600; line-height: 1.3; }
+  h3 { margin: 16px 0 4px; font-size: 1rem; font-weight: 600; }
+  p { margin: 0 0 10px; }
+  ol, ul { margin: 0 0 10px; padding-left: 22px; }
+  li { margin: 4px 0; }
+  .note { color: var(--muted); font-size: .95rem; }
+  .key { border-left: 3px solid var(--accent); padding-left: 12px; }
+  q { quotes: "\201C" "\201D"; font-weight: 600; }
+  b { font-weight: 600; }
+  .url { overflow-wrap: anywhere; }
+  figure { margin: 12px 0; }
+  figure img {
+    display: block;
+    width: 100%;
+    max-width: 300px;
+    height: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  figcaption { margin-top: 6px; font-size: .85rem; color: var(--muted); }
+  footer { margin-top: 20px; font-size: .95rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="./">Back to the calendar</a>
+  <header>
+    <h1>How to use Beer Advent</h1>
+    <p class="sub">One beer for each day, December 1 to 24. This page explains the app and the reviews.</p>
+  </header>
+
+  <nav class="note" aria-label="Questions on this page">
+    <ul>
+      <li><a href="#install">How do I get the app on my phone?</a></li>
+      <li><a href="#when">When does each beer show up?</a></li>
+      <li><a href="#join">How do I join?</a></li>
+      <li><a href="#rate">How do I rate a beer?</a></li>
+      <li><a href="#hidden">Why can't I see anyone else's reviews?</a></li>
+      <li><a href="#change">Can I change my review?</a></li>
+      <li><a href="#problems">What if something goes wrong?</a></li>
+    </ul>
+  </nav>
+
+  <section id="install">
+    <h2>How do I get the app on my phone?</h2>
+    <p>The app is a web page you add to your Home Screen. Nothing to download from an app store.</p>
+
+    <h3>iPhone (use Safari)</h3>
+    <ol>
+      <li>Open this link <b>in Safari</b>:<br><span class="url">https://dsbrenna.github.io/beeradvent/</span><br>If it opens inside the chat app instead, look for an option to open it in Safari, or copy the link and paste it into Safari's address bar.</li>
+      <li>Tap the <b>Share</b> button (a square with an arrow pointing up). On some iPhones it is inside the menu with three dots.</li>
+      <li>Scroll down the list and tap <q>Add to Home Screen</q>.</li>
+      <li>Tap <q>Add</q>. A Beer Advent icon appears on your Home Screen.</li>
+    </ol>
+    <p class="key"><b>From now on, always open the app with the Home Screen icon, not Safari.</b> The Home Screen app and Safari keep separate sign-ins. If you join in both, the group sees you as two different people, and you cannot edit a review from the other one.</p>
+
+    <h3>Android (use Chrome)</h3>
+    <ol>
+      <li>Open this link <b>in Chrome</b>:<br><span class="url">https://dsbrenna.github.io/beeradvent/</span></li>
+      <li>Tap the Chrome menu (three dots, usually at the top right).</li>
+      <li>Tap <q>Add to Home screen</q>. On some phones it says <q>Install app</q> instead.</li>
+      <li>If asked, tap <q>Install</q> or <q>Add</q>. A Beer Advent icon appears on your Home screen.</li>
+    </ol>
+    <p>From now on, open the app with that icon, so you always use the same sign-in.</p>
+  </section>
+
+  <section id="when">
+    <h2>When does each beer show up?</h2>
+    <p>Each beer is revealed at about 5:00 pm Central <b>the evening before</b> its day, so you have time to buy it. The beer for Dec 1 shows up on Nov 30, and the beer for Dec 24 shows up on Dec 23.</p>
+    <p>5:00 pm Central is 6:00 pm Eastern, 4:00 pm Mountain and 3:00 pm Pacific.</p>
+    <ul>
+      <li>Doors that are open show the beer's name. Tap one to see it larger.</li>
+      <li>Today's door is filled in orange.</li>
+      <li>After the evening reveal, tomorrow's door has an orange outline.</li>
+      <li>Doors that are still closed show only the number, in gray.</li>
+    </ul>
+    <p>Under the top box, a line tells you when the next door opens. The reveal can run a few minutes late. If you see <q>Updating, check back in a few minutes.</q>, do exactly that.</p>
+  </section>
+
+  <section id="join">
+    <h2>How do I join?</h2>
+    <p>You join once, the first time you open a door to leave a review.</p>
+    <ol>
+      <li>Tap any door that is open.</li>
+      <li>Under the beer's name, in the <q>Reviews</q> part, type a <q>Display name</q>. This is the name everyone in the group sees next to your reviews, so use one they will recognize. Up to 40 characters.</li>
+      <li>Type the <q>Group passcode</q>.</li>
+      <li>Tap <q>Join</q>.</li>
+    </ol>
+    <p>The group passcode comes from the group chat. It is never written on this page. Capital letters do not matter: typing it with or without capitals works the same.</p>
+    <figure>
+      <img src="howto/join-form.png" width="640" height="896" alt="An open door for Dec 5. Under the heading Reviews it says: Join to rate this beer and see what the group thought. Below are two empty boxes labeled Display name and Group passcode, an orange Join button, and a Close button.">
+      <figcaption>The join form. You only see this once on each phone.</figcaption>
+    </figure>
+  </section>
+
+  <section id="rate">
+    <h2>How do I rate a beer?</h2>
+    <ol>
+      <li>Tap the door for that beer. You can rate any door that is open, not only today's.</li>
+      <li>Under <q>Your rating</q>, tap a star: the first star is 1 out of 5, the last star is 5 out of 5. The line below changes from <q>Tap a star to rate.</q> to, for example, <q>4 of 5 stars</q>.</li>
+      <li>If you want, type a comment in the box labeled <q>Comment (optional)</q>. The comment can be up to 500 characters; the counter under the box shows how many you have used.</li>
+      <li>Tap <q>Post review</q>.</li>
+    </ol>
+    <p>The line <q>Posting as</q> at the top shows the name the group will see. You get one review per beer.</p>
+    <figure>
+      <img src="howto/rating-form.png" width="640" height="1091" alt="The rating form for Dec 5. It says Posting as Tester A, then: Everyone else's reviews for this beer appear after you post yours. Below are five star buttons under Your rating, the text Tap a star to rate, an empty box labeled Comment (optional) with a counter reading 0 / 500, and an orange Post review button.">
+      <figcaption>The rating form, before choosing any stars.</figcaption>
+    </figure>
+  </section>
+
+  <section id="hidden">
+    <h2>Why can't I see anyone else's reviews?</h2>
+    <p>You have to post your own review of a beer first. That way nobody is swayed by what the others said. The form says so: <q>Everyone else's reviews for this beer appear after you post yours.</q></p>
+    <p>As soon as you post, you see the group's average, every review for that beer, and yours marked <q>(you)</q>. Other people may post after you. To see the newest reviews, tap <q>Refresh</q>, or close the door and tap it again.</p>
+    <figure>
+      <img src="howto/group-reviews.png" width="640" height="976" alt="The group's reviews for Dec 5: an average of 3.0 from 2 reviews. Tester A (you) gave 4 stars with a comment and has an Edit button. Tester B gave 2 stars with a comment. Below is a Refresh button.">
+      <figcaption>What you see after posting. The names here are made up.</figcaption>
+    </figure>
+  </section>
+
+  <section id="change">
+    <h2>Can I change my review?</h2>
+    <p>Yes. Open the door, find your review (it has <q>(you)</q> after your name), and tap <q>Edit</q>. Change the stars or the comment, then tap <q>Save changes</q>. Tap <q>Cancel</q> to leave it as it was.</p>
+    <p>You cannot delete your own review. Only the organizer can delete a review, so if you need one removed, ask in the group chat.</p>
+  </section>
+
+  <section id="problems">
+    <h2>What if something goes wrong?</h2>
+
+    <h3>It says the passcode is not right</h3>
+    <p>The message is <q>That passcode is not right. Check it with the group and try again.</q> Copy the passcode again from the group chat and check for typing mistakes. Capital letters do not matter, and spaces before or after it are ignored.</p>
+
+    <h3>It says I am offline</h3>
+    <p>You may see <q>You are offline. Connect and try again.</q> or <q>You are offline, so reviews cannot load. Connect and try again.</q> Turn on Wi-Fi or mobile data, then tap <q>Try again</q> or tap the button you were using again. Nothing is saved while you are offline, and nothing is sent later on its own.</p>
+
+    <h3>Reviews will not load</h3>
+    <p>If you see <q>Could not load reviews. Check your connection and try again.</q>, tap <q>Try again</q>.</p>
+    <p>If you see <q>Reviews could not load. Check your connection, then reload the page.</q>, close the app completely and open it again from the Home Screen icon.</p>
+    <p>If a door shows the beer but no <q>Reviews</q> part at all, wait a few seconds. If it still does not appear, close the app completely and open it again.</p>
+
+    <h3>My review did not go through</h3>
+    <p>If you see a message that your review was not posted, or <q>is not confirmed as posted</q>, tap <q>Close</q>, then tap the same door again. If you see the group's reviews with yours among them, it worked. If you see the empty form again, post it again.</p>
+
+    <h3>The calendar will not load</h3>
+    <p>If you see <q>Could not load the calendar. Retrying.</q>, check your connection and wait. It tries again every minute on its own.</p>
+
+    <h3>New phone, or I cleared my browser data</h3>
+    <p>The app remembers you on one phone only, in one place (the Home Screen icon). On a new phone, after deleting the app, or after clearing your browser data, you have to join again, and the group sees you as a new person. Your old reviews stay up, but you cannot edit them any more. If that leaves you with two reviews of the same beer, ask the organizer to delete the old one.</p>
+    <p class="note">On iPhone, Safari can forget websites you have not opened for 7 days. Using the Home Screen icon avoids that.</p>
+
+    <h3>Anything else</h3>
+    <p>Ask in the group chat. The organizer will help.</p>
+  </section>
+
+  <footer><a href="./">Back to the calendar</a></footer>
+</div>
+</body>
+</html>
