@@ -43,6 +43,16 @@ function usableConfig(c) {
   );
 }
 
+// Display names: mirrors validName() in firestore.rules. At least one visible
+// character; no control or invisible format characters (zero-width space, bidi
+// overrides, BOM, newlines). Zero-width joiners stay allowed for emoji.
+const NAME_BANNED = /[\p{Cc}\u00AD\u061C\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]/u;
+const NAME_VISIBLE = /[^\p{Z}\p{Cc}\p{Cf}\u115F\u1160\u3164\uFFA0]/u;
+function validDisplayName(n) {
+  return typeof n === "string" && n.length >= 1 && n.length <= REVIEWS_CONFIG.NAME_MAX_CHARS
+    && !NAME_BANNED.test(n) && NAME_VISIBLE.test(n);
+}
+
 // Passcode normalization: trim spaces and ignore case, so a phone keyboard that
 // capitalizes the first letter does not lock anyone out. scripts/invite_hash.py
 // must do exactly the same.
@@ -208,7 +218,8 @@ class ReviewsUI {
     return this.F.doc(this.reviewsCol(), this.auth.currentUser.uid);
   }
 
-  async load() {
+  // notice: optional plain line shown above the group's reviews.
+  async load(notice) {
     const token = ++this.token;
     this.show(el("p", { class: "muted", text: "Loading reviews." }));
     try {
@@ -232,7 +243,7 @@ class ReviewsUI {
       if (!own.exists()) { this.renderForm(null); return; }
       const all = await withTimeout(this.F.getDocs(this.reviewsCol()));
       if (!this.fresh(token)) return;
-      this.renderList(all.docs.map((d) => ({ id: d.id, ...d.data() })));
+      this.renderList(all.docs.map((d) => ({ id: d.id, ...d.data() })), notice);
     } catch (e) {
       if (!this.fresh(token)) return;
       this.renderLoadError(e);
@@ -269,6 +280,7 @@ class ReviewsUI {
       err.textContent = "";
       const n = name.value.trim();
       if (!n) { err.textContent = "Enter a display name."; name.focus(); return; }
+      if (!validDisplayName(n)) { err.textContent = "Use a name with visible letters, without hidden or control characters."; name.focus(); return; }
       if (!pass.value.trim()) { err.textContent = "Enter the group passcode."; pass.focus(); return; }
       btn.disabled = true; btn.textContent = "Joining";
       const token = this.token;
@@ -359,9 +371,21 @@ class ReviewsUI {
         }
         if (this.fresh(token)) this.load();
       } catch (e) {
+        if (e && (e.code === "timeout" || e.code === "permission-denied")) {
+          const state = await this.checkOwn(stars, comment);
+          if (!this.fresh(token)) return;
+          if (state === "same") { this.load(); return; }
+          if (state === "other" && !editing) {
+            this.load("You had already posted a review for this beer, so this one was not added. Yours is shown below."
+              + (REVIEWS_CONFIG.EDIT_AFTER_POST ? " Tap Edit to change it." : ""));
+            return;
+          }
+        }
         submit.disabled = false; submit.textContent = label;
         if (e && e.code === "offline") err.textContent = `You are offline. Your review was not ${verb}. Connect and try again.`;
-        else if (e && e.code === "timeout") err.textContent = `Could not reach the server, so your review is not confirmed as ${verb}. Check your connection, then try again.`;
+        else if (e && e.code === "timeout") err.textContent = editing
+          ? "Your changes are not confirmed as saved yet. The page may still send them while it stays open. Check your connection, then tap Save changes again."
+          : "Your review is not confirmed as posted yet. The page may still send it while it stays open. Check your connection, then tap Post review again.";
         else if (e && e.code === "permission-denied") err.textContent = `The server did not accept this review, so it was not ${verb}.`;
         else err.textContent = `Your review was not ${verb}. Check your connection and try again.`;
       }
@@ -374,7 +398,24 @@ class ReviewsUI {
     );
   }
 
-  renderList(reviews) {
+  // After a timeout or a refusal, ask the server whether this person's review
+  // exists after all. The SDK does not cancel a write when our timeout fires,
+  // and a second tab on the same device may have posted first.
+  // Returns "same" (the server has exactly what we sent), "other" (a different
+  // review of ours exists), "none", or "unknown" (could not confirm).
+  async checkOwn(stars, comment) {
+    try {
+      const snap = await withTimeout(this.F.getDocFromServer(this.ownRef()));
+      if (snap.metadata.hasPendingWrites) return "unknown";
+      if (!snap.exists()) return "none";
+      const d = snap.data();
+      return d.stars === stars && d.comment === comment ? "same" : "other";
+    } catch (e) {
+      return "unknown";
+    }
+  }
+
+  renderList(reviews, notice) {
     const uid = this.auth.currentUser.uid;
     const ms = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : 0);
     reviews.sort((a, b) => ms(a.created) - ms(b.created));
@@ -401,6 +442,7 @@ class ReviewsUI {
     });
 
     this.show(
+      notice ? el("p", { class: "muted", id: "rv-notice", text: notice }) : null,
       el("div", { class: "avg" },
         el("span", { class: "big", text: avg.toFixed(1) }),
         el("span", { class: "glyphs", "aria-hidden": "true", text: starText(Math.round(avg)) }),

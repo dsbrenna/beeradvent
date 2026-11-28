@@ -15,7 +15,9 @@ Walking skeleton: one daily job reads the list, sends tomorrow's beer to ntfy, a
 
 ## Parked (needs owner decision)
 
-- Reviews: a "change display name" button (rules already allow renaming; no UI yet).
+- Reviews: changing a display name needs a design first (renaming was removed from the rules because it allowed posting under another member's name).
+- Reviews: should duplicate display names be refused at join? (Allowed today; EXPOSURE test.)
+- Reviews: should deleting an invite revoke members who joined with it? (Not today; EXPOSURE test.)
 - Reviews: yearly archive view (data is already keyed by year).
 - Reviews: Firebase App Check or an API key referrer restriction to dsbrenna.github.io.
 

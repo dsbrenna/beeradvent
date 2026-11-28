@@ -26,11 +26,35 @@ class InviteHashTests(unittest.TestCase):
     def test_inner_spaces_matter(self):
         self.assertNotEqual(invite_hash.invite_hash("made up passcode"), invite_hash.invite_hash("madeup passcode"))
 
-    def test_stdin_mode(self):
-        out = subprocess.run(
+    def run_script(self, stdin):
+        return subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "invite_hash.py")],
-            input="Made Up Passcode\n", capture_output=True, text=True, check=True,
+            input=stdin, capture_output=True, text=True,
         )
+
+    def test_stdin_mode_strong_passcode_no_warning(self):
+        out = self.run_script("Made Up Test Passcode Words\n")
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(out.stdout.strip(), invite_hash.invite_hash("made up test passcode words"))
+        self.assertNotIn("Warning", out.stderr)
+
+    def test_weak_rules(self):
+        self.assertTrue(invite_hash.is_weak("three short words"))        # 3 words
+        self.assertTrue(invite_hash.is_weak("a b c d"))                  # 4 words, 7 chars
+        self.assertTrue(invite_hash.is_weak("correcthorsebatterystaple")) # 1 word
+        self.assertFalse(invite_hash.is_weak("tulip anchor velvet gravy"))
+
+    def test_weak_passcode_warns_and_refuses_without_confirmation(self):
+        out = self.run_script("Made Up Passcode\n")
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(out.stdout, "")
+        self.assertIn("Warning: this passcode is weak", out.stderr)
+        self.assertIn("no lockout", out.stderr)
+
+    def test_weak_passcode_prints_after_confirmation(self):
+        out = self.run_script("Made Up Passcode\ny\n")
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("Warning: this passcode is weak", out.stderr)
         self.assertEqual(out.stdout.strip(), invite_hash.invite_hash("made up passcode"))
 
     def test_empty_rejected(self):

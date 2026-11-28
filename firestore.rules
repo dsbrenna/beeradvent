@@ -32,8 +32,16 @@ service cloud.firestore {
     function isAdmin() {
       return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
+    // Display names: 1..40 characters, at least one visible character, and no
+    // control or invisible format characters (NUL, newlines, tabs, zero-width
+    // space, bidi overrides, BOM). The zero-width joiner U+200D and non-joiner
+    // U+200C stay allowed because emoji sequences and some scripts need them.
+    // (?s) lets . cross newlines so a newline cannot hide a banned character.
+    // Mirrored by validDisplayName() in site/reviews.js.
     function validName(n) {
-      return n is string && n.size() >= 1 && n.size() <= nameMaxChars();
+      return n is string && n.size() >= 1 && n.size() <= nameMaxChars()
+        && !n.matches('(?s).*[\\p{Cc}\\x{00AD}\\x{061C}\\x{180E}\\x{200B}\\x{200E}\\x{200F}\\x{2028}-\\x{202E}\\x{2060}-\\x{2064}\\x{2066}-\\x{206F}\\x{FEFF}\\x{FFF9}-\\x{FFFB}].*')
+        && n.matches('(?s).*[^\\p{Z}\\p{Cc}\\p{Cf}\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}].*');
     }
 
     // Passcode gate. Clients can never read or write invites; rules can still
@@ -53,12 +61,9 @@ service cloud.firestore {
         && request.resource.data.invite is string
         && request.resource.data.invite.matches('^[0-9a-f]{64}$')
         && exists(/databases/$(database)/documents/invites/$(request.resource.data.invite));
-      // A member may rename themselves; the invite they joined with is fixed.
-      allow update: if signedIn()
-        && request.auth.uid == uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
-        && validName(request.resource.data.name);
-      allow list, delete: if false;
+      // No updates: there is no rename UI, and renaming was the easy way to
+      // post under another member's name. Member docs are write-once.
+      allow update, list, delete: if false;
     }
 
     // Admin list is owner-managed. A user may check only whether they are one.
@@ -75,6 +80,11 @@ service cloud.firestore {
       }
       // Beer for Dec D is revealed at 23:00 UTC on Dec D-1 (5 pm Central),
       // the same rule as LEAD_DAYS = 1 and openAt() in site/index.html.
+      // Reviews can be created only for this year or last year (by request.time),
+      // which stops anyone filling decades of old years to burn quota.
+      function yearOpen() {
+        return int(year) == request.time.year() || int(year) == request.time.year() - 1;
+      }
       function revealed() {
         return request.time >= timestamp.date(int(year), 12, int(day)) - duration.value(1, 'h');
       }
@@ -101,6 +111,7 @@ service cloud.firestore {
       allow create: if isMember()
         && validPath()
         && request.auth.uid == uid
+        && yearOpen()
         && revealed()
         && request.resource.data.keys().hasOnly(['uid', 'name', 'year', 'day', 'stars', 'comment', 'created', 'updated'])
         && request.resource.data.keys().hasAll(['uid', 'name', 'year', 'day', 'stars', 'comment', 'created', 'updated'])

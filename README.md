@@ -95,8 +95,12 @@ Settings awaiting an owner decision sit at the top of `site/reviews.js`
    contents of `firestore.rules`, Publish. (Or from this repo:
    `sh scripts/firebase.sh login` then
    `sh scripts/firebase.sh deploy --only firestore:rules --project YOUR_PROJECT_ID`.)
-6. Create the invite: run `python3 scripts/invite_hash.py`, type the group
-   passcode twice (nothing is echoed or saved), and copy the printed hash. In
+6. Choose the group passcode: **4 or more random words** (for example picked
+   with dice from a word list), not a phrase anyone could guess. Create the
+   invite: run `python3 scripts/invite_hash.py`, type the passcode twice
+   (nothing is echoed or saved), and copy the printed hash. The script warns and
+   asks before printing if the passcode is under 4 words or 16 characters,
+   because anyone can guess passcodes against the server with no lockout. In
    Firestore Data, start a collection `invites`, set the Document ID to that
    hash, add one field (for example `note`, string, `2026 group`), Save. The
    passcode is case-insensitive and surrounding spaces are ignored.
@@ -109,6 +113,28 @@ Settings awaiting an owner decision sit at the top of `site/reviews.js`
    icon: join, post on a revealed beer, check a second person sees it only after
    posting.
 
+### Known limits (read before go-live)
+
+1. **Anyone on the internet can spam requests at the Firebase project** (the web
+   config is public by design). Enough junk requests can use up the free daily
+   quota, which turns reviews off for everyone until the daily reset (midnight
+   Pacific). Staying on the free Spark plan means this can never cost money; it
+   can only pause reviews. If it ever happens, the fix is Firebase App Check
+   (not set up yet).
+2. **One person can create several identities.** Each browser, or a cleared
+   browser, gets a new anonymous account, so someone who knows the passcode can
+   join several times and post several reviews of one beer. The remedy is the
+   organizer's Delete button (see step 7) and, if needed, removing them (item 4).
+3. **A manual workflow run with a `date` input reveals doors early, but reviews
+   for those doors stay closed** until the normal reveal time, because the rules
+   use the real clock, not `revealed.json`.
+4. **Removing someone:** in Firestore Data, delete their document in `members`
+   (find it by display name). They can no longer post or read. If the passcode
+   itself leaked, first create a new invite doc for a new passcode and delete
+   the old invite doc, then delete the unwanted members docs. Deleting the
+   invite alone does not remove people who already joined. Display names are
+   not unique, and names cannot be changed after joining.
+
 ### Test the reviews locally
 
 Needs Node (25 works), Python 3.11+, and Java for the emulators (the scripts use
@@ -120,10 +146,15 @@ npx playwright install chromium webkit   # once, for the browser tests
 npm run test:rules        # rules tests against the Firestore emulator
 npm run test:e2e          # real page in WebKit and Chromium against Auth + Firestore emulators
 npm run test:placeholder  # placeholder config: no reviews UI, no Firebase calls
+npm run test:attack-rules # independent attack tests on the rules
+npm run test:attack-e2e   # independent attack tests on the page (Chromium)
 python3 -m unittest discover -s tests -v
 ```
 
-Each `npm run test:*` starts and stops its own emulators. Phone-size screenshots
+Run them one at a time. Each `npm run test:*` except `test:placeholder` starts
+and stops its own emulators. Attack tests are named HOLDS (the attack is
+blocked), HOLDS (fixed) (was a finding, now fixed) or EXPOSURE (a known limit,
+current behavior asserted). Phone-size screenshots
 from the e2e run land in `screenshots/` (gitignored).
 
 To click around by hand: `npm run emulators` in one terminal; in another,

@@ -129,12 +129,13 @@ test("invites are not readable, listable or writable by clients", async () => {
   await assertFails(deleteDoc(doc(db("alice"), "invites", HASH)));
 });
 
-test("members: only your own doc is readable; rename ok; invite fixed; no delete", async () => {
+test("members: only your own doc is readable; no rename, no invite change, no delete", async () => {
   await join("alice");
   await join("bob");
   await assertFails(getDoc(doc(db("alice"), "members", "bob")));
   await assertFails(getDocs(collection(db("alice"), "members")));
-  await assertSucceeds(updateDoc(doc(db("alice"), "members", "alice"), { name: "Tester A2" }));
+  await assertFails(updateDoc(doc(db("alice"), "members", "alice"), { name: "Tester A2" }));
+  await assertFails(setDoc(doc(db("alice"), "members", "alice"), { name: "Tester A2", invite: HASH }));
   await assertFails(updateDoc(doc(db("alice"), "members", "alice"), { invite: WRONG_HASH }));
   await assertFails(updateDoc(doc(db("alice"), "members", "bob"), { name: "Hijack" }));
   await assertFails(deleteDoc(doc(db("alice"), "members", "alice")));
@@ -320,13 +321,37 @@ test("edit rule: author may change stars, comment, name, updated; nothing else",
   await assertFails(setDoc(ref, reviewData("alice", { stars: 1 })));
 });
 
-test("name on a review follows a rename", async () => {
+test("a review edit cannot change the name away from the member name", async () => {
   await join("alice");
   await post("alice");
-  await assertSucceeds(updateDoc(doc(db("alice"), "members", "alice"), { name: "Tester A2" }));
   const ref = reviewRef(db("alice"), "alice");
-  await assertFails(updateDoc(ref, { stars: 3, updated: serverTimestamp() })); // old name no longer matches
-  await assertSucceeds(updateDoc(ref, { name: "Tester A2", stars: 3, updated: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { name: "Tester A2", stars: 3, updated: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { name: "Tester A", stars: 3, updated: serverTimestamp() }));
+});
+
+test("year window: only this year and last year can be created, by request.time", async () => {
+  await join("alice");
+  // Last year: every day is revealed, and the year is open.
+  await post("alice", Y, "9");
+  // Two years ago: revealed long ago, but the year is closed.
+  const old = PAST_YEAR - 1;
+  await assertFails(setDoc(reviewRef(db("alice"), "alice", String(old), "9"), reviewData("alice", {}, old, 9)));
+  await assertFails(setDoc(reviewRef(db("alice"), "alice", "2000", "1"), reviewData("alice", {}, 2000, 1)));
+});
+
+test("display names: blank, control and invisible characters are refused; real names in any script are fine", async () => {
+  const bad = [" ", "   ", "\u200b", "\u200bTester", "\u202eevil", "Tester\nB", "\n\n\n", "\u0000", "Tes\u0000ter",
+    "\tTester", "\ufeffTester", "\u2066x\u2069", "\u3164", "\u00a0\u2003", "\u200d", "Tester\u2028B", "x\u00ady"];
+  const good = ["Tester A", "\u0417\u043e\u044f", "\u5c71\u7530", "\u0645\u0631\u064a\u0645", "\u{1F37A}",
+    "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}", "\u{1F1EC}\u{1F1E7}", "Tester \u{1F37A}", "Jos\u00e9", "a"];
+  const results = [];
+  for (const [i, name] of [...bad, ...good].entries()) {
+    const uid = "n" + i;
+    const ok = await setDoc(doc(db(uid), "members", uid), { name, invite: HASH }).then(() => true, () => false);
+    results.push([name, ok, i >= bad.length]);
+  }
+  const wrong = results.filter(([, ok, expect]) => ok !== expect).map(([n, ok]) => JSON.stringify(n) + (ok ? " accepted" : " refused"));
+  assert.deepEqual(wrong, []);
 });
 
 test("admin delete: admin may delete any review; others, including the author, may not", async () => {
