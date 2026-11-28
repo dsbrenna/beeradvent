@@ -16,8 +16,12 @@ const REVIEWS_CONFIG = {
   COMMENT_MAX_CHARS: 500,   // longest comment, in characters
   ADMIN_CAN_DELETE: true,   // uids listed in the admins collection can delete any review
   COMMENT_REQUIRED: false,  // false means stars alone are enough to post
+  REVIEWS_OPEN_AT_REVEAL: true, // true: reviews open when the beer is revealed (5 pm Central,
+                                // LEAD_DAYS before its day); false: on the beer's own day
+                                // (midnight Central)
   // ---- Fixed.
   NAME_MAX_CHARS: 40,       // longest display name
+  LEAD_DAYS: 2,             // same as LEAD_DAYS in src/send_beer.py and site/index.html
 };
 
 const SDK = "https://www.gstatic.com/firebasejs/13.4.0"; // pinned; keep in step with package.json "firebase"
@@ -218,9 +222,27 @@ class ReviewsUI {
     return this.F.doc(this.reviewsCol(), this.auth.currentUser.uid);
   }
 
+  // When reviews for this door open, mirroring reviewsOpen() in the rules.
+  // Uses the real clock (the page's ?now= preview override does not apply).
+  opensAt() {
+    const { year, day } = this.door;
+    return REVIEWS_CONFIG.REVIEWS_OPEN_AT_REVEAL
+      ? Date.UTC(year, 11, day - REVIEWS_CONFIG.LEAD_DAYS, 23, 0, 0)
+      : Date.UTC(year, 11, day, 6, 0, 0);
+  }
+  opensLabel() {
+    const o = new Date(this.opensAt());
+    if (!REVIEWS_CONFIG.REVIEWS_OPEN_AT_REVEAL) return `on Dec ${this.door.day}`;
+    return `${o.getUTCMonth() === 10 ? "Nov" : "Dec"} ${o.getUTCDate()} at 5:00 pm Central`;
+  }
+
   // notice: optional plain line shown above the group's reviews.
   async load(notice) {
     const token = ++this.token;
+    if (Date.now() < this.opensAt()) {
+      this.show(el("p", { class: "muted", text: `Reviews for this beer open ${this.opensLabel()}.` }));
+      return;
+    }
     this.show(el("p", { class: "muted", text: "Loading reviews." }));
     try {
       await this.auth.authStateReady();

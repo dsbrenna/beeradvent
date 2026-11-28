@@ -11,15 +11,15 @@ import { fileURLToPath } from "node:url";
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-// Dec 5 of last year: every door 1..6 is open and, for the rules, already revealed.
+// Dec 5 of last year: with LEAD_DAYS 2 every door 1..7 is open and, for the rules, already revealed.
 export const PREVIEW_YEAR = new Date().getUTCFullYear() - 1;
 export const PREVIEW_DATE = `${PREVIEW_YEAR}-12-05`;
 
-export function buildPreview({ dropConfig = false } = {}) {
+export function buildPreview({ dropConfig = false, date = PREVIEW_DATE } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "beeradvent-preview-"));
   cpSync(join(ROOT, "site"), dir, { recursive: true });
   if (dropConfig) rmSync(join(dir, "firebase-config.js"));
-  execFileSync("python3", [join(ROOT, "src", "publish.py"), "--out", dir, "--date", PREVIEW_DATE], {
+  execFileSync("python3", [join(ROOT, "src", "publish.py"), "--out", dir, "--date", date], {
     env: { ...process.env, BEERS_URL: join(ROOT, "beers.example.txt"), BEER_ORDER: "listed", SEED: "" },
     stdio: "ignore",
   });

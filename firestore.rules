@@ -21,6 +21,10 @@ service cloud.firestore {
     function adminCanDelete() { return true; }    // ADMIN_CAN_DELETE (awaiting owner)
     function commentRequired() { return false; }  // COMMENT_REQUIRED (awaiting owner)
     function nameMaxChars() { return 40; }        // NAME_MAX_CHARS
+    // When reviews for a beer open. true: at its reveal (5 pm Central, LEAD_DAYS
+    // before its day). false: on the beer's own day (midnight Central, 06:00 UTC).
+    function reviewsOpenAtReveal() { return true; } // REVIEWS_OPEN_AT_REVEAL (awaiting owner)
+    function leadDays() { return 2; }               // LEAD_DAYS, also in src/send_beer.py and site/index.html
 
     function signedIn() { return request.auth != null; }
     function isMember() {
@@ -78,15 +82,19 @@ service cloud.firestore {
         return year.matches('^20[0-9][0-9]$')
           && day.matches('^([1-9]|1[0-9]|2[0-4])$');
       }
-      // Beer for Dec D is revealed at 23:00 UTC on Dec D-1 (5 pm Central),
-      // the same rule as LEAD_DAYS = 1 and openAt() in site/index.html.
       // Reviews can be created only for this year or last year (by request.time),
       // which stops anyone filling decades of old years to burn quota.
       function yearOpen() {
         return int(year) == request.time.year() || int(year) == request.time.year() - 1;
       }
-      function revealed() {
-        return request.time >= timestamp.date(int(year), 12, int(day)) - duration.value(1, 'h');
+      // Beer for Dec D is revealed at 23:00 UTC on Dec D minus LEAD_DAYS (5 pm
+      // Central), the same rule as send_beer.py and openAt() in site/index.html.
+      // Reviews open then, or at midnight Central on Dec D, per reviewsOpenAtReveal().
+      function reviewsOpen() {
+        return (reviewsOpenAtReveal()
+            && request.time >= timestamp.date(int(year), 12, int(day)) - duration.value(leadDays() * 24 + 1, 'h'))
+          || (!reviewsOpenAtReveal()
+            && request.time >= timestamp.date(int(year), 12, int(day)) + duration.value(6, 'h'));
       }
       function postedHere() {
         return exists(/databases/$(database)/documents/years/$(year)/days/$(day)/reviews/$(request.auth.uid));
@@ -112,7 +120,7 @@ service cloud.firestore {
         && validPath()
         && request.auth.uid == uid
         && yearOpen()
-        && revealed()
+        && reviewsOpen()
         && request.resource.data.keys().hasOnly(['uid', 'name', 'year', 'day', 'stars', 'comment', 'created', 'updated'])
         && request.resource.data.keys().hasAll(['uid', 'name', 'year', 'day', 'stars', 'comment', 'created', 'updated'])
         && request.resource.data.uid == uid

@@ -4,7 +4,7 @@ on:
   schedule:
     # 23:00 UTC = 5pm Central Standard Time in December.
     # To change the hour, edit the second field (UTC hour), e.g. "0 14 * * *" = 8am CST.
-    # Each run reveals the NEXT day's beer, so runs on Nov 30 to Dec 23 send.
+    # Each run reveals the beer two days ahead, so runs on Nov 29 to Dec 22 send.
     # Runs every day of the year; the scripts no-op otherwise.
     - cron: "0 23 * * *"
   workflow_dispatch:

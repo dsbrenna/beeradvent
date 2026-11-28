@@ -23,8 +23,9 @@ from zoneinfo import ZoneInfo
 
 DAYS = 24
 # Each beer is revealed this many days before the day it is for, so the 5pm run
-# on Nov 30 announces the Dec 1 beer and the run on Dec 23 announces Dec 24.
-LEAD_DAYS = 1
+# on Nov 29 announces the Dec 1 beer and the run on Dec 22 announces Dec 24.
+# Two days since 2026-11-28 ("revealed 2 days in advance to allow for fridging").
+LEAD_DAYS = 2
 DEFAULT_SERVER = "https://ntfy.sh"
 TIMEZONE = "America/Chicago"
 TIMEOUT = 20
@@ -111,6 +112,17 @@ def reveal_date(run_date):
     return run_date + timedelta(days=LEAD_DAYS)
 
 
+def lead_words(lead=None):
+    """How far ahead the announced beer is, in words for the push message."""
+    lead = LEAD_DAYS if lead is None else lead
+    return {0: "today", 1: "tomorrow", 2: "in two days"}.get(lead, f"in {lead} days")
+
+
+def announcement(day, beer):
+    """Push message body for the beer of Dec `day`."""
+    return f"Beer for Dec {day} ({lead_words()}): {beer}"
+
+
 def today_chicago():
     return datetime.now(ZoneInfo(TIMEZONE)).date()
 
@@ -186,12 +198,12 @@ def run(argv=None):
 
     day = advent_day(target)
     if day is None:
-        print(f"{run_date.isoformat()}: nothing to send (next day {target.isoformat()} is outside Dec 1 to 24)")
+        print(f"{run_date.isoformat()}: nothing to send (reveal date {target.isoformat()} is outside Dec 1 to 24)")
         return 0
 
     beers = load_beers(require_env("BEERS_URL"))
     beer = beer_for_day(beers, day, seed)
-    deliver(f"Beer Advent Day {day}", f"Tomorrow's beer (Dec {day}): {beer}", args.dry_run)
+    deliver(f"Beer Advent Day {day}", announcement(day, beer), args.dry_run)
     return 0
 
 

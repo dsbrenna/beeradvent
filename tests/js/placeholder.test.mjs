@@ -29,7 +29,7 @@ async function check(browser, device, url, label) {
   await page.goto(url);
   await page.waitForSelector("#grid button.door.open");
   assert.equal(await page.locator("#grid .door").count(), 24, label);
-  assert.equal(await page.locator("#grid button.door.open").count(), 6, label);
+  assert.equal(await page.locator("#grid button.door.open").count(), 7, label); // Dec 5 run, LEAD_DAYS 2: doors 1..7
   await page.locator('#grid button[aria-label^="December 1"]').click();
   await page.waitForSelector("#dlg[open]");
   assert.equal(await page.locator("#dlg-num").textContent(), "Dec 1");

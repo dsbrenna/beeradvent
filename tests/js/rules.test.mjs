@@ -27,8 +27,10 @@ const PASSCODE = "made up test passcode";
 const HASH = createHash("sha256").update(PASSCODE).digest("hex");
 const WRONG_HASH = createHash("sha256").update("not the passcode").digest("hex");
 
-// Reveal time for Dec `day` of `year`: 23:00 UTC on Dec day-1.
-const revealAt = (year, day) => Date.UTC(year, 11, day - 1, 23, 0, 0);
+// When reviews open for Dec `day` of `year`. At reveal: 23:00 UTC on Dec day-2
+// (LEAD_DAYS = 2). On the beer's own day: 06:00 UTC on Dec day (midnight Central).
+const revealAt = (year, day) => Date.UTC(year, 11, day - 2, 23, 0, 0);
+const ownDayAt = (year, day) => Date.UTC(year, 11, day, 6, 0, 0);
 const NOW = Date.now();
 // A year whose beers are all revealed (last year), and a day that is not yet revealed.
 const PAST_YEAR = new Date(NOW).getUTCFullYear() - 1;
@@ -82,12 +84,21 @@ test("rules settings mirror REVIEWS_CONFIG in site/reviews.js", () => {
     ["ADMIN_CAN_DELETE", "adminCanDelete"],
     ["COMMENT_REQUIRED", "commentRequired"],
     ["NAME_MAX_CHARS", "nameMaxChars"],
+    ["REVIEWS_OPEN_AT_REVEAL", "reviewsOpenAtReveal"],
+    ["LEAD_DAYS", "leadDays"],
   ];
   for (const [jsKey, fn] of pairs) {
     const jsVal = pick(new RegExp(jsKey + ":\\s*([\\w]+)"), js);
     const ruleVal = pick(new RegExp("function " + fn + "\\(\\)\\s*\\{\\s*return\\s+(\\w+);"), RULES);
     assert.equal(jsVal, ruleVal, `${jsKey} (${jsVal}) != ${fn}() (${ruleVal})`);
   }
+  // The lead also lives in the reveal scripts and the calendar page.
+  const py = readFileSync(new URL("../../src/send_beer.py", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../../site/index.html", import.meta.url), "utf8");
+  const rulesLead = pick(/function leadDays\(\)\s*\{\s*return\s+(\d+);/, RULES);
+  assert.equal(pick(/^LEAD_DAYS = (\d+)/m, py), rulesLead, "send_beer.py LEAD_DAYS");
+  assert.equal(pick(/var LEAD_DAYS = (\d+);/, html), rulesLead, "index.html LEAD_DAYS");
+  assert.equal(rulesLead, "2");
 });
 
 // ---------- joining ----------
@@ -198,6 +209,30 @@ test("cannot review an unrevealed day (real request.time)", async () => {
   }
   assert.equal(checkedFuture + checkedPast >= 23, true);
   console.log(`# current-year days checked: ${checkedPast} revealed (allowed), ${checkedFuture} unrevealed (denied)`);
+});
+
+test("with REVIEWS_OPEN_AT_REVEAL false, reviews open on the beer's own day (real request.time)", async () => {
+  const rules = RULES.replace("function reviewsOpenAtReveal() { return true; }", "function reviewsOpenAtReveal() { return false; }");
+  assert.notEqual(rules, RULES);
+  const e2 = await envFor("demo-rules-ownday", rules);
+  try {
+    await e2.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "invites", HASH), {}));
+    const d = e2.authenticatedContext("alice").firestore();
+    await assertSucceeds(setDoc(doc(d, "members", "alice"), { name: "Tester A", invite: HASH }));
+    // Last year: every own day has passed.
+    await assertSucceeds(setDoc(reviewRef(d, "alice", Y, "24"), reviewData("alice", {}, PAST_YEAR, 24)));
+    const cy = new Date(NOW).getUTCFullYear();
+    let open = 0, closed = 0, betweenRevealAndOwnDay = 0;
+    for (let day = 1; day <= 24; day++) {
+      const at = ownDayAt(cy, day);
+      if (Math.abs(at - Date.now()) < 60000) continue;
+      if (revealAt(cy, day) <= Date.now() && at > Date.now()) betweenRevealAndOwnDay++;
+      const ref = reviewRef(d, "alice", String(cy), String(day));
+      if (at > Date.now()) { await assertFails(setDoc(ref, reviewData("alice", {}, cy, day))); closed++; }
+      else { await assertSucceeds(setDoc(ref, reviewData("alice", {}, cy, day))); open++; }
+    }
+    console.log(`# own-day mode, current year: ${open} open, ${closed} closed (${betweenRevealAndOwnDay} of them revealed but not yet their day)`);
+  } finally { await e2.clearFirestore(); await e2.cleanup(); }
 });
 
 test("day must be 1..24 in canonical form; year must be a 20xx year", async () => {

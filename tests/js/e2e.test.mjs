@@ -104,7 +104,7 @@ for (const [engineName, engine, device] of [["webkit", webkit, "iPhone 13"], ["c
       const b = await newUser(browser, device);
 
       // Unrevealed door: no dialog, nothing about reviews.
-      await a.page.locator('#grid .door.locked[aria-label^="December 7,"]').click();
+      await a.page.locator('#grid .door.locked[aria-label^="December 8,"]').click();
       assert.equal(await a.page.locator("#dlg[open]").count(), 0);
       assert.equal(await a.page.locator("#rv:visible").count(), 0);
       await shot(a.page, "00-calendar");
@@ -230,6 +230,23 @@ for (const [engineName, engine, device] of [["webkit", webkit, "iPhone 13"], ["c
     }
   });
 }
+
+test("a door shown before its reviews open says when they open, with no form", async () => {
+  // A preview for next year's Dec 5 (as a manual run with a date input would show).
+  const future = new Date().getUTCFullYear() + 1;
+  const fdir = buildPreview({ date: `${future}-12-05` });
+  const { server: fserver, port: fport } = await serve(fdir);
+  const browser = await chromium.launch();
+  try {
+    const page = await (await browser.newContext({ ...devices["Pixel 7"] })).newPage();
+    await page.goto(`http://127.0.0.1:${fport}/?emulator=1`);
+    await page.waitForSelector("#grid button.door.open");
+    await page.locator('#grid button[aria-label^="December 5"]').click();
+    await page.waitForSelector("#dlg[open] #rv:not([hidden])", { timeout: 20000 });
+    await waitText(page, "Reviews for this beer open Dec 3 at 5:00 pm Central.");
+    assert.equal(await page.locator("#rv-name, #rv-comment").count(), 0);
+  } finally { await browser.close(); fserver.close(); rmSync(fdir, { recursive: true, force: true }); }
+});
 
 test("emulator mode really talks to the emulators (control for the placeholder test)", async () => {
   const browser = await chromium.launch();
