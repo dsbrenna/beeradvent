@@ -38,8 +38,8 @@ Claude's build decisions (owner can veto):
 ## Go-live: decisions (2026-12-02)
 
 - **Real web config committed.** `site/firebase-config.js` holds the public web config of project beeradvent-885ad (apiKey, authDomain, projectId, appId only). It is public by design; security is in `firestore.rules`. `tests/test_firebase_config.py` fails if that file is anything but the placeholder or exactly those four keys for beeradvent-885ad, so nothing secret can be added there by accident.
-- **Anonymous sign-in is enabled by config, not by console clicks:** `"auth": {"providers": {"anonymous": true}}` in `firebase.json`, deployed with `sh scripts/firebase.sh deploy --only firestore:rules,auth --project beeradvent-885ad`. The same command redeploys rules; run it whenever `firestore.rules` changes (owner only; Claude does not deploy).
-- **Rules reveal-time bug found the same day.** The rules deployed on 2026-12-02 opened reviews one day before the reveal (`- (leadDays()*24 + 1)h` instead of `- leadDays() days + 23h`). Fixed in the repo; needs a redeploy.
+- **Anonymous sign-in is enabled by config, not by console clicks:** `"auth": {"providers": {"anonymous": true}}` in `firebase.json`, deployed with `sh scripts/firebase.sh deploy --only firestore:rules,auth --project beeradvent-885ad`. The same command redeploys rules; run it whenever `firestore.rules` changes.
+- **Rules reveal-time bug found the same day.** The rules deployed on 2026-12-02 opened reviews one day before the reveal (`- (leadDays()*24 + 1)h` instead of `- leadDays() days + 23h`). Fixed in the repo and redeployed the same day (commit 4e5a9ac), before any invite existed, so nobody could have used it.
 
 ## Gotchas
 

@@ -95,9 +95,9 @@ Done:
 
 - [x] Firebase project created (beeradvent-885ad, free Spark plan).
 - [x] Firestore database created, location `nam5`.
-- [x] `firestore.rules` deployed (2026-12-02). **Must be redeployed now:** the
-      reviews-open time in that deployed version was one day too early (fixed
-      in the repo on 2026-12-02, see CLAUDE.md).
+- [x] `firestore.rules` deployed (2026-12-02), including the fix for the
+      reviews-open time that was one day too early in the first deploy that
+      day (see CLAUDE.md).
 - [x] Anonymous sign-in enabled by config (`"auth": {"providers": {"anonymous": true}}`
       in `firebase.json`, deployed with `--only auth`), and verified.
 - [x] Web config committed in `site/firebase-config.js`.
@@ -111,9 +111,7 @@ sh scripts/firebase.sh deploy --only firestore:rules,auth --project beeradvent-8
 
 Remaining:
 
-1. Redeploy the rules with the command above (fixes the one-day-early
-   reviews-open time in the version deployed on 2026-12-02).
-2. Choose the group passcode: **4 or more random words** (for example picked
+1. Choose the group passcode: **4 or more random words** (for example picked
    with dice from a word list), not a phrase anyone could guess. Create the
    invite: run `python3 scripts/invite_hash.py`, type the passcode twice
    (nothing is echoed or saved), and copy the printed hash. The script warns and
@@ -122,12 +120,12 @@ Remaining:
    Firestore Data, start a collection `invites`, set the Document ID to that
    hash, add one field (for example `note`, string, `2026 group`), Save. The
    passcode is case-insensitive and surrounding spaces are ignored.
-3. Optional admin (can delete any review): join on the site first, then find
+2. Optional admin (can delete any review): join on the site first, then find
    your document in the `members` collection (look for your display name) and
    copy its Document ID. Create a collection `admins` with a document whose ID
    is that uid (any one field). Reload the site.
-4. Merge the `reviews` branch into `main`. The next 5 pm run deploys it.
-5. Smoke test on a real iPhone and a real Android phone, from the Home Screen
+3. Merge the `reviews` branch into `main`. The next 5 pm run deploys it.
+4. Smoke test on a real iPhone and a real Android phone, from the Home Screen
    icon: join, post on a revealed beer, check a second person sees it only after
    posting.
 
