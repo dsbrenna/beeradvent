@@ -89,19 +89,31 @@ for a beer open at its reveal, two days before its day; false: on its own day).
 
 ### Go-live checklist (owner)
 
-1. Create a new Firebase project in the [Firebase console](https://console.firebase.google.com)
-   (the free Spark plan is enough; Google Analytics is not needed).
-2. Build, Authentication, Get started, Sign-in method: enable **Anonymous**.
-3. Build, Firestore Database, Create database: production mode, any US location.
-4. Project settings, General, Your apps, add a **Web** app (no Hosting). Copy the
-   `apiKey`, `authDomain`, `projectId` and `appId` values into
-   `site/firebase-config.js`, replacing the `PASTE_` placeholders. This config is
-   public by design; committing it is fine.
-5. Deploy the rules: Firestore Database, Rules tab, replace everything with the
-   contents of `firestore.rules`, Publish. (Or from this repo:
-   `sh scripts/firebase.sh login` then
-   `sh scripts/firebase.sh deploy --only firestore:rules --project YOUR_PROJECT_ID`.)
-6. Choose the group passcode: **4 or more random words** (for example picked
+Firebase project: **beeradvent-885ad**.
+
+Done:
+
+- [x] Firebase project created (beeradvent-885ad, free Spark plan).
+- [x] Firestore database created, location `nam5`.
+- [x] `firestore.rules` deployed (2026-12-02). **Must be redeployed now:** the
+      reviews-open time in that deployed version was one day too early (fixed
+      in the repo on 2026-12-02, see CLAUDE.md).
+- [x] Anonymous sign-in enabled by config (`"auth": {"providers": {"anonymous": true}}`
+      in `firebase.json`, deployed with `--only auth`), and verified.
+- [x] Web config committed in `site/firebase-config.js`.
+
+Redeploy rules and auth (rules must be redeployed **every time `firestore.rules`
+changes**; the site does not do it):
+
+```
+sh scripts/firebase.sh deploy --only firestore:rules,auth --project beeradvent-885ad
+```
+
+Remaining:
+
+1. Redeploy the rules with the command above (fixes the one-day-early
+   reviews-open time in the version deployed on 2026-12-02).
+2. Choose the group passcode: **4 or more random words** (for example picked
    with dice from a word list), not a phrase anyone could guess. Create the
    invite: run `python3 scripts/invite_hash.py`, type the passcode twice
    (nothing is echoed or saved), and copy the printed hash. The script warns and
@@ -110,12 +122,12 @@ for a beer open at its reveal, two days before its day; false: on its own day).
    Firestore Data, start a collection `invites`, set the Document ID to that
    hash, add one field (for example `note`, string, `2026 group`), Save. The
    passcode is case-insensitive and surrounding spaces are ignored.
-7. Optional admin (can delete any review): join on the site first, then find
+3. Optional admin (can delete any review): join on the site first, then find
    your document in the `members` collection (look for your display name) and
    copy its Document ID. Create a collection `admins` with a document whose ID
    is that uid (any one field). Reload the site.
-8. Merge the `reviews` branch into `main`. The next 5 pm run deploys it.
-9. Smoke test on a real iPhone and a real Android phone, from the Home Screen
+4. Merge the `reviews` branch into `main`. The next 5 pm run deploys it.
+5. Smoke test on a real iPhone and a real Android phone, from the Home Screen
    icon: join, post on a revealed beer, check a second person sees it only after
    posting.
 
@@ -157,7 +169,9 @@ npm run test:attack-e2e   # independent attack tests on the page (Chromium)
 python3 -m unittest discover -s tests -v
 ```
 
-Run them one at a time. Each `npm run test:*` except `test:placeholder` starts
+No automated test talks to the real project: browser tests serve a placeholder
+config fixture by default, and every browser context blocks and fails on any
+request to Firebase or Google API hosts (see CLAUDE.md). Run them one at a time. Each `npm run test:*` except `test:placeholder` starts
 and stops its own emulators. Attack tests are named HOLDS (the attack is
 blocked), HOLDS (fixed) (was a finding, now fixed) or EXPOSURE (a known limit,
 current behavior asserted). Phone-size screenshots

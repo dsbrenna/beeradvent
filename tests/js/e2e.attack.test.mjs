@@ -6,14 +6,16 @@
 // safe behavior and fails today. Made-up names only. Chromium only, to keep
 // the run short; the code paths under test are engine independent.
 
-import { test, before, after } from "node:test";
+import { test, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync, readFileSync } from "node:fs";
 import { join as pjoin } from "node:path";
-import { chromium, devices } from "playwright";
+import { devices } from "playwright";
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { doc, setDoc, getDocs, collection, setLogLevel } from "firebase/firestore";
-import { ROOT, PREVIEW_YEAR, buildPreview, serve, inviteHashFromScript } from "./helpers.mjs";
+import { ROOT, PREVIEW_YEAR, buildPreview, serve, inviteHashFromScript, chromium, assertNoForbiddenRequests } from "./helpers.mjs";
+
+afterEach(assertNoForbiddenRequests);
 
 setLogLevel("silent");
 

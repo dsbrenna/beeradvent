@@ -29,3 +29,4 @@ playwright-report/
 # Screenshots from the end-to-end run (phone viewport)
 screenshots/
 .claude/
+_preview/

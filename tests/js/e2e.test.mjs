@@ -5,14 +5,16 @@
 // posting; then both see both. Also covers wrong passcode, edit, admin delete,
 // offline load and offline write. Screenshots (phone size) go to screenshots/.
 
-import { test, before, after } from "node:test";
+import { test, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, readFileSync } from "node:fs";
 import { join as pjoin } from "node:path";
-import { chromium, webkit, devices } from "playwright";
+import { devices } from "playwright";
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { doc, setDoc, getDocs, collection, setLogLevel } from "firebase/firestore";
-import { ROOT, PREVIEW_YEAR, buildPreview, serve, inviteHashFromScript, FIREBASE_HOSTS } from "./helpers.mjs";
+import { ROOT, PREVIEW_YEAR, buildPreview, serve, inviteHashFromScript, FIREBASE_HOSTS, chromium, webkit, assertNoForbiddenRequests } from "./helpers.mjs";
+
+afterEach(assertNoForbiddenRequests);
 
 setLogLevel("silent");
 
@@ -246,6 +248,48 @@ test("a door shown before its reviews open says when they open, with no form", a
     await waitText(page, "Reviews for this beer open Dec 3 at 5:00 pm Central.");
     assert.equal(await page.locator("#rv-name, #rv-comment").count(), 0);
   } finally { await browser.close(); fserver.close(); rmSync(fdir, { recursive: true, force: true }); }
+});
+
+test("with the committed real config, ?emulator=1 on localhost uses demo-beeradvent and the emulators only", async () => {
+  await resetData();
+  const rdir = buildPreview({ config: "committed" });
+  const { server: rserver, port: rport } = await serve(rdir);
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ ...devices["Pixel 7"] });
+    const page = await context.newPage();
+    const requests = [];
+    page.on("request", (r) => requests.push(r.url()));
+    await page.goto(`http://127.0.0.1:${rport}/?emulator=1&now=${PREVIEW_YEAR}-12-05T18:00:00Z`);
+    await page.waitForSelector("#grid button.door.open");
+    await openDoor(page, 5);
+    await join(page, "Tester E", PASSCODE);
+    await waitText(page, "Posting as Tester E.");
+    await postReview(page, 3, "Emulator only. Made-up test comment.");
+    await waitText(page, "Tester E (you)");
+    const hosts = [...new Set(requests.map((u) => new URL(u).host))].sort();
+    console.log("# hosts contacted:", hosts.join(", "));
+    const allowed = new Set([`127.0.0.1:${rport}`, "127.0.0.1:9099", "127.0.0.1:8085", "www.gstatic.com"]);
+    // The Auth SDK loads Google's static gapi iframe loader (no project id, no key,
+    // no quota). Allowed only for exactly these static script paths.
+    const gapiStatic = (u) => { const x = new URL(u); return x.host === "apis.google.com" && (x.pathname === "/js/api.js" || x.pathname.startsWith("/_/scs/abc-static/")); };
+    const other = requests.filter((u) => !allowed.has(new URL(u).host) && !gapiStatic(u));
+    assert.deepEqual(other, [], "only the local server, the emulators, the SDK CDN and the static gapi loader");
+    assert.ok(!requests.some((u) => /AIza|885ad/.test(u)), "no real api key or project id in any request");
+    assert.ok(requests.some((u) => u.includes("127.0.0.1:9099")), "auth went to the Auth emulator");
+    const fs = requests.filter((u) => u.includes("127.0.0.1:8085"));
+    assert.ok(fs.length > 0, "Firestore went to the emulator");
+    assert.ok(fs.every((u) => !u.includes("database=") || u.includes("projects%2Fdemo-beeradvent")), "Firestore project is demo-beeradvent");
+    assert.ok(fs.some((u) => u.includes("projects%2Fdemo-beeradvent")));
+    assert.ok(!requests.some((u) => u.includes("beeradvent-885ad")), "real project id never appears in a request");
+    // The review landed in the emulator's demo project.
+    let n = 0;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      n = (await getDocs(collection(ctx.firestore(), "years", String(PREVIEW_YEAR), "days", "5", "reviews"))).size;
+    });
+    assert.equal(n, 1);
+    await context.close();
+  } finally { await browser.close(); rserver.close(); rmSync(rdir, { recursive: true, force: true }); }
 });
 
 test("emulator mode really talks to the emulators (control for the placeholder test)", async () => {

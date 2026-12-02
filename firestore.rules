@@ -92,7 +92,7 @@ service cloud.firestore {
       // Reviews open then, or at midnight Central on Dec D, per reviewsOpenAtReveal().
       function reviewsOpen() {
         return (reviewsOpenAtReveal()
-            && request.time >= timestamp.date(int(year), 12, int(day)) - duration.value(leadDays() * 24 + 1, 'h'))
+            && request.time >= timestamp.date(int(year), 12, int(day)) - duration.value(leadDays(), 'd') + duration.value(23, 'h'))
           || (!reviewsOpenAtReveal()
             && request.time >= timestamp.date(int(year), 12, int(day)) + duration.value(6, 'h'));
       }

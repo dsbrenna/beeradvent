@@ -3,11 +3,13 @@
 // Also checks that ?emulator=1 is ignored on a non-local hostname.
 // No emulator needed:  npm run test:placeholder
 
-import { test, after } from "node:test";
+import { test, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { chromium, webkit, devices } from "playwright";
-import { buildPreview, serve, FIREBASE_HOSTS } from "./helpers.mjs";
+import { devices } from "playwright";
+import { chromium, webkit, buildPreview, serve, FIREBASE_HOSTS, forbiddenHits, assertNoForbiddenRequests } from "./helpers.mjs";
+
+afterEach(assertNoForbiddenRequests);
 
 const cleanups = [];
 after(async () => { for (const c of cleanups.reverse()) await c(); });
@@ -60,7 +62,7 @@ for (const [name, engine, device, args] of [
   });
 
   test(`${name}: missing config file behaves the same`, async () => {
-    const port = await site({ dropConfig: true });
+    const port = await site({ config: "missing" });
     const browser = await engine.launch({ args });
     try { await check(browser, device, `http://127.0.0.1:${port}/`, "missing config"); }
     finally { await browser.close(); }
@@ -72,4 +74,44 @@ test("chromium: ?emulator=1 is ignored on a non-local hostname", async () => {
   const browser = await chromium.launch({ args: ["--host-resolver-rules=MAP beeradvent.test 127.0.0.1"] });
   try { await check(browser, "Pixel 7", `http://beeradvent.test:${port}/?emulator=1`, "fake public host"); }
   finally { await browser.close(); }
+});
+
+test("guard control: a request to a real Firebase API host is blocked in the browser and recorded", async () => {
+  const port = await site();
+  const browser = await chromium.launch();
+  try {
+    const page = await (await browser.newContext({ ...devices["Pixel 7"] })).newPage();
+    await page.goto(`http://127.0.0.1:${port}/`);
+    const results = await page.evaluate(async () => Promise.all([
+      "https://firestore.googleapis.com/v1/projects/x/databases/(default)/documents/x",
+      "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=x",
+      "https://securetoken.googleapis.com/v1/token?key=x",
+      "https://example-project.firebaseapp.com/__/auth/iframe",
+    ].map((u) => fetch(u).then(() => "reached", () => "blocked"))));
+    assert.deepEqual(results, ["blocked", "blocked", "blocked", "blocked"]);
+    assert.equal(forbiddenHits.length, 4, "every attempt was recorded");
+    forbiddenHits.splice(0); // expected here; afterEach would otherwise fail this test
+  } finally { await browser.close(); }
+});
+
+test("committed real config on localhost WITHOUT ?emulator=1: any Firebase call is blocked by the guard", async () => {
+  // This is the fall-through a test could hit by forgetting the emulator flag.
+  // The page would talk to the real project; the guard must stop it in the browser.
+  const port = await site({ config: "committed" });
+  const browser = await chromium.launch();
+  try {
+    const page = await (await browser.newContext({ ...devices["Pixel 7"] })).newPage();
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector("#grid button.door.open");
+    await page.locator('#grid button[aria-label^="December 1"]').click();
+    await page.waitForSelector("#dlg[open] #rv:not([hidden])", { timeout: 20000 });
+    await page.locator("#rv").getByText("Display name").waitFor({ timeout: 20000 });
+    await page.fill("#rv-name", "Tester G");
+    await page.fill("#rv-pass", "made up guard test passcode");
+    await page.locator("#rv").getByRole("button", { name: "Join" }).click();
+    await page.locator("#rv").getByText("Could not join.").waitFor({ timeout: 30000 });
+    const hits = forbiddenHits.splice(0);
+    console.log("# blocked real-project requests:", hits.map((u) => new URL(u).hostname).join(", "));
+    assert.ok(hits.some((u) => new URL(u).hostname === "identitytoolkit.googleapis.com"), "sign-in attempt was caught");
+  } finally { await browser.close(); }
 });

@@ -1,15 +1,12 @@
-// Firebase web config for the reviews feature.
+// Firebase web config for the reviews feature (project beeradvent-885ad).
 //
-// This is a PLACEHOLDER. While any value below still starts with "PASTE_",
-// the reviews feature stays off and the page makes no Firebase calls.
-//
-// To turn reviews on: in the Firebase console, open Project settings, General,
-// Your apps, the web app, and copy the firebaseConfig values here. A Firebase
-// web config is public by design (security comes from firestore.rules), so it
-// is fine to commit the real values once the project exists.
+// A Firebase web config is public by design: security comes from
+// firestore.rules, not from hiding these values. If any value below starts
+// with "PASTE_", the reviews feature stays off and the page makes no
+// Firebase calls.
 export const firebaseConfig = {
-  apiKey: "PASTE_API_KEY",
-  authDomain: "PASTE_PROJECT_ID.firebaseapp.com",
-  projectId: "PASTE_PROJECT_ID",
-  appId: "PASTE_APP_ID",
+  apiKey: "AIzaSyB8ZMyC4ekqQrgr7WCmghz32eDu0sdOfDk",
+  authDomain: "beeradvent-885ad.firebaseapp.com",
+  projectId: "beeradvent-885ad",
+  appId: "1:68474481203:web:deeb5b7dcf23c1f8b79146",
 };
