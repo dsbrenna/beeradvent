@@ -7,7 +7,8 @@ on:
     # (src/daily.py wait), announces whatever is due and not yet announced
     # (exactly once, via the `state` branch), and redeploys the site.
     # All runs are idempotent; see "Schedule" in README.md.
-    # 23:00 UTC = 5pm Central Standard Time in December.
+    # These are START times only; the announce time is ANNOUNCE_AT (5 pm Central)
+    # in src/daily.py. The original single start time: 23:00 UTC = 5pm Central Standard Time in December.
     # To change the hour, edit the second field (UTC hour), e.g. "0 14 * * *" = 8am CST.
     # Each run reveals the NEXT day's beer, so runs on Nov 30 to Dec 23 send.
     # Runs every day of the year; the scripts no-op otherwise.
