@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 DAYS = 24
 # Each beer is revealed this many days before the day it is for, so the 5pm run
 # on Nov 29 announces the Dec 1 beer and the run on Dec 22 announces Dec 24.
-# Two days since 2026-11-28 ("revealed 2 days in advance to allow for fridging").
+# Two days ("revealed 2 days in advance to allow for fridging"); see CLAUDE.md.
 LEAD_DAYS = 2
 DEFAULT_SERVER = "https://ntfy.sh"
 TIMEZONE = "America/Chicago"
@@ -96,7 +96,7 @@ def resolve_seed(target):
     raw = os.environ.get("SEED", "").strip()
     if not raw:
         return target.year
-    # Numeric seeds become ints so SEED=2026 matches the default for 2026.
+    # Numeric seeds become ints so SEED=<year> matches the default seed for that year.
     return int(raw) if raw.lstrip("-").isdigit() else raw
 
 

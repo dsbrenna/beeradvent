@@ -12,7 +12,8 @@
     "test:placeholder": "node --test --test-concurrency=1 tests/js/placeholder.test.mjs",
     "test:season": "node --test --test-concurrency=1 tests/js/season.test.mjs",
     "test:attack-rules": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only firestore \"node --test --test-concurrency=1 tests/js/rules.attack.test.mjs\"",
-    "test:attack-e2e": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only auth,firestore \"node --test --test-concurrency=1 tests/js/e2e.attack.test.mjs\""
+    "test:attack-e2e": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only auth,firestore \"node --test --test-concurrency=1 tests/js/e2e.attack.test.mjs\"",
+    "test:tools": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only firestore \"node --test --test-concurrency=1 tests/js/tools.test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",

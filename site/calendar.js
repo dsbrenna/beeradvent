@@ -8,7 +8,7 @@
 //    only new doors and the calendar still shows saved doors when Firebase is
 //    unreachable or over quota.
 // 2. revealed.json, written by the daily GitHub Action, for the current season
-//    when it has no Firestore list (the 2026 season works this way). Exactly
+//    when it has no Firestore list (the first season ran this way). Exactly
 //    the behavior from before v2: the page renders only what revealed.json says.
 //
 // With the placeholder config (reviews off) only source 2 is used and no
