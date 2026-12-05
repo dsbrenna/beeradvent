@@ -2,19 +2,32 @@ name: Beer Advent daily
 
 on:
   schedule:
+    # GitHub starts scheduled runs late (hours, sometimes half a day), so there
+    # are several start times. Each run waits until 5:00 pm Central itself
+    # (src/daily.py wait), announces whatever is due and not yet announced
+    # (exactly once, via the `state` branch), and redeploys the site.
+    # All runs are idempotent; see "Schedule" in README.md.
     # 23:00 UTC = 5pm Central Standard Time in December.
     # To change the hour, edit the second field (UTC hour), e.g. "0 14 * * *" = 8am CST.
     # Each run reveals the NEXT day's beer, so runs on Nov 30 to Dec 23 send.
     # Runs every day of the year; the scripts no-op otherwise.
     - cron: "0 23 * * *"
+    # Extra start times, November and December only (UTC month), at odd minutes
+    # because GitHub is busiest at the top of the hour. CST times in brackets.
+    - cron: "17 13 * 11,12 *"  # 7:17 am
+    - cron: "17 15 * 11,12 *"  # 9:17 am
+    - cron: "17 17 * 11,12 *"  # 11:17 am
+    - cron: "17 19 * 11,12 *"  # 1:17 pm, the first one that waits if it starts on time
+    - cron: "17 21 * 11,12 *"  # 3:17 pm
+    - cron: "17 1 * 11,12 *"   # 7:17 pm the evening before (UTC date), catch-up
   workflow_dispatch:
     inputs:
       date:
-        description: "Target date YYYY-MM-DD (blank = today in America/Chicago). Publicly reveals beers up to that date."
+        description: "Serving date YYYY-MM-DD: act as if the latest 5 pm Central was on that date (no waiting). Publicly reveals beers up to that date plus the lead, and sends any announcement due by then that is not yet recorded."
         required: false
         default: ""
       dry_run:
-        description: "Dry run (print only, do not send or publish)"
+        description: "Dry run (print only, do not send, record, or publish)"
         type: boolean
         default: false
       test_message:
@@ -22,28 +35,44 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+permissions: {}
 
+# One run at a time, never cancelling a run in progress (it may be waiting for
+# 5 pm). This is what makes "read state, send, record" safe from double sends.
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  daily:
+  announce:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    # Up to 5 hours of waiting plus a few minutes of work, under the 6 hour cap.
+    timeout-minutes: 320
+    permissions:
+      contents: write  # only to push announced.json to the `state` branch
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Send tomorrow's beer
+      - name: Wait for 5 pm Central
+        # Manual runs with a date, a dry run, or a test message act at once.
+        if: ${{ !inputs.date && !inputs.dry_run && !inputs.test_message }}
+        run: python src/daily.py wait
+
+      - name: Check out the announcement state
+        # The token is kept in this checkout only, so daily.py can push to `state`.
+        # If this fails, the next step fails loudly (state cannot be read).
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: state
+          path: _state
+
+      - name: Send due beers (each exactly once)
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           BEERS_URL: ${{ secrets.BEERS_URL }}
@@ -52,15 +81,35 @@ jobs:
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_TEST_MESSAGE: ${{ inputs.test_message }}
         run: |
-          args=()
+          args=(announce --state-dir _state)
           if [ -n "$INPUT_DATE" ]; then args+=(--date "$INPUT_DATE"); fi
           if [ "$INPUT_DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           if [ "$INPUT_TEST_MESSAGE" = "true" ]; then args+=(--test-message); fi
-          python src/send_beer.py "${args[@]}"
+          python src/daily.py "${args[@]}"
+
+  site:
+    needs: announce
+    # Runs even if announcing failed, so the site still updates. It computes the
+    # serving date itself, after the announce job, so it can never reveal early.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url || steps.deploy3.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Build site with only the revealed beers
-        # Runs even if the send step failed, so the site still updates.
-        if: always()
         env:
           BEERS_URL: ${{ secrets.BEERS_URL }}
           BEER_ORDER: listed  # the list is already in the chosen order, line 1 = Dec 1
@@ -69,19 +118,55 @@ jobs:
           set -euo pipefail
           mkdir -p _site
           cp -R site/. _site/
-          args=(--out _site)
-          if [ -n "$INPUT_DATE" ]; then args+=(--date "$INPUT_DATE"); fi
-          python src/publish.py "${args[@]}"
+          serving_args=(serving-date)
+          if [ -n "$INPUT_DATE" ]; then serving_args+=(--date "$INPUT_DATE"); fi
+          serving="$(python src/daily.py "${serving_args[@]}")"
+          python src/publish.py --out _site --date "$serving"
           : > _site/.nojekyll
           ls -1 _site
 
       - name: Upload site
-        if: ${{ always() && !inputs.dry_run }}
+        if: ${{ !inputs.dry_run }}
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
-      - name: Deploy to GitHub Pages
-        id: deploy
-        if: ${{ always() && !inputs.dry_run }}
+      # GitHub's Pages deploy fails transiently now and then ("Fetching artifact
+      # metadata failed"), so try up to three times with growing pauses.
+      - name: Deploy to GitHub Pages (attempt 1)
+        id: deploy1
+        if: ${{ !inputs.dry_run }}
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+        with:
+          timeout: 300000
+
+      - name: Pause 1 minute before retrying the deploy
+        if: ${{ !inputs.dry_run && steps.deploy1.outcome == 'failure' }}
+        run: sleep 60
+
+      - name: Deploy to GitHub Pages (attempt 2)
+        id: deploy2
+        if: ${{ !inputs.dry_run && steps.deploy1.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 300000
+
+      - name: Pause 3 minutes before retrying the deploy
+        if: ${{ !inputs.dry_run && steps.deploy2.outcome == 'failure' }}
+        run: sleep 180
+
+      - name: Deploy to GitHub Pages (attempt 3)
+        id: deploy3
+        if: ${{ !inputs.dry_run && steps.deploy2.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 300000
+
+      - name: Fail loudly if the site was not deployed
+        if: ${{ !inputs.dry_run && steps.deploy1.outcome != 'success' && steps.deploy2.outcome != 'success' && steps.deploy3.outcome != 'success' }}
+        run: |
+          echo "::error::The Pages deploy failed 3 times. The site still shows the previous reveal. The next scheduled run redeploys; or use Run workflow."
+          exit 1
