@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Beer Advent organizer guide</title>
+<meta name="description" content="How the organizer runs the Beer Advent calendar each year.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151413" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+<style>
+  :root {
+    --bg: #f7f6f3;
+    --surface: #ffffff;
+    --text: #1c1a17;
+    --muted: #6b665f;
+    --faint: #a29d95;
+    --line: #e2dfd9;
+    --accent: #a8430f;
+    --on-accent: #ffffff;
+    --radius: 8px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151413;
+      --surface: #1f1d1b;
+      --text: #ece9e4;
+      --muted: #a09a92;
+      --faint: #6a655e;
+      --line: #34312d;
+      --accent: #e8955a;
+      --on-accent: #1a1208;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+    color: var(--text);
+    background: var(--bg);
+    padding:
+      calc(env(safe-area-inset-top) + 24px)
+      calc(env(safe-area-inset-right) + 16px)
+      calc(env(safe-area-inset-bottom) + 32px)
+      calc(env(safe-area-inset-left) + 16px);
+  }
+  .wrap { max-width: 680px; margin: 0 auto; }
+  header { margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 1.5rem; font-weight: 650; line-height: 1.2; }
+  .sub { margin: 4px 0 0; color: var(--muted); font-size: .95rem; }
+  a { color: var(--accent); }
+  .back { display: inline-block; margin-bottom: 16px; font-size: .95rem; }
+  nav { margin-bottom: 20px; }
+  nav ul { margin: 0; padding-left: 20px; }
+  nav li { margin: 2px 0; }
+  section {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    margin-bottom: 12px;
+  }
+  h2 { margin: 0 0 8px; font-size: 1.1rem; font-weight: 600; line-height: 1.3; }
+  h3 { margin: 16px 0 4px; font-size: 1rem; font-weight: 600; }
+  p { margin: 0 0 10px; }
+  ol, ul { margin: 0 0 10px; padding-left: 22px; }
+  li { margin: 4px 0; }
+  .note { color: var(--muted); font-size: .95rem; }
+  .key { border-left: 3px solid var(--accent); padding-left: 12px; }
+  q { quotes: "\201C" "\201D"; font-weight: 600; }
+  b { font-weight: 600; }
+  .url { overflow-wrap: anywhere; }
+  figure { margin: 12px 0; }
+  figure img {
+    display: block;
+    width: 100%;
+    max-width: 300px;
+    height: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  figcaption { margin-top: 6px; font-size: .85rem; color: var(--muted); }
+  footer { margin-top: 20px; font-size: .95rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="organizer.html">Back to the organizer page</a>
+  <header>
+    <h1>Organizer guide</h1>
+    <p class="sub">For the person who runs the calendar each year: loading the 24 beers, fixing a typo, the archive and backups. The member guide is <a href="how-to.html">How to use</a>.</p>
+  </header>
+
+  <nav class="note" aria-label="Questions on this page">
+    <ul>
+      <li><a href="#november">What do I do each November?</a></li>
+      <li><a href="#open">How do I get to the organizer page?</a></li>
+      <li><a href="#load">How do I load this year's beers?</a></li>
+      <li><a href="#order">Will I see the order?</a></li>
+      <li><a href="#fix">How do I fix a typo in a beer that is not revealed yet?</a></li>
+      <li><a href="#locked">What can't I change once doors start opening?</a></li>
+      <li><a href="#archive">How do I add last year to the archive?</a></li>
+      <li><a href="#backup">How do I download a backup, and what is left out during a running season?</a></li>
+      <li><a href="#delete">How do I delete a review?</a></li>
+      <li><a href="#people">How do I remove someone or change the passcode?</a></li>
+      <li><a href="#problems">What if something goes wrong?</a></li>
+    </ul>
+  </nav>
+
+  <section id="november">
+    <h2>What do I do each November?</h2>
+    <p>The first beer is revealed on <b>Nov 29 at 5:00 pm Central</b>. The whole list can only be loaded before that moment. Do this in October or early November:</p>
+    <ol>
+      <li>Pick the 24 beers. Type them in a plain note, one per line.</li>
+      <li>Open the calendar from your Home Screen icon and tap <q>Organizer</q> at the bottom.</li>
+      <li>Check that <q>Year</q> shows the coming season.</li>
+      <li>Paste the list, leave <q>Shuffle for me</q> selected, tap <q>Save 24 beers</q> and confirm.</li>
+      <li>Check that the page says <q>24 beers saved for</q> the year, with every day <q>not revealed</q>.</li>
+      <li>If last season's list is not in the archive yet, add it (<a href="#archive">see below</a>).</li>
+      <li>Tap <q>Download backup</q> and keep the file somewhere safe.</li>
+      <li>Tell whoever set this up that the list is saved. They have a few November checks of their own, such as the daily reminder in the group.</li>
+    </ol>
+    <p>From Nov 1 the calendar shows the new season with a countdown to the first reveal.</p>
+  </section>
+
+  <section id="open">
+    <h2>How do I get to the organizer page?</h2>
+    <p>At the bottom of the calendar, next to <q>How to use</q>, there is a link <q>Organizer</q>. Only organizers see it. The page is the calendar's address with <span class="url">organizer.html</span> at the end.</p>
+    <p>Being the organizer is tied to one sign-in: the phone or browser you joined with. Use the same one each time, ideally the Home Screen icon. On a new phone you join again as a new person, and whoever set this up has to make that new sign-in the organizer.</p>
+    <p>The page works on a phone and on a computer. On a computer you need to have joined in that browser, and been made the organizer there.</p>
+  </section>
+
+  <section id="load">
+    <h2>How do I load this year's beers?</h2>
+    <ol>
+      <li>On the organizer page, check <q>Year</q>. It starts at the next season that has not started yet. To change it, type the year and tap outside the box (or <q>Done</q> on a phone). The <q>Status for</q> box then shows that year.</li>
+      <li>In <q>Load the list</q>, paste the 24 beers into the box, one per line. <q>Blank lines and lines starting with # are ignored.</q> A spreadsheet column works too: paste the column, or a CSV file's text (only the first column is used). A first line that just says <q>beer</q>, <q>beers</q> or <q>name</q> is skipped.</li>
+      <li>Under <q>Order</q>, pick one:
+        <ul>
+          <li><q>Shuffle for me (this page does not show the order)</q>: the page puts the beers in a random order for you. This is the default.</li>
+          <li><q>Keep this order (line 1 is Dec 1)</q>: line 1 is the beer for Dec 1, line 2 for Dec 2, and so on.</li>
+        </ul>
+      </li>
+      <li>Tap <q>Save 24 beers</q>. A box asks you to confirm, for example <q>Save these 24 beers for</q> the year, <q>shuffled?</q> Tap OK.</li>
+      <li>The page reloads, the box is empty, and the status says <q>24 beers saved for</q> the year, with every day marked <q>not revealed</q> and the date it opens.</li>
+    </ol>
+    <p>Each beer name can be up to 100 characters. The list must have exactly 24 beers; the page tells you if it does not, and never quotes a beer in its messages.</p>
+    <p>If a list is already saved for that year, the box is called <q>Replace the list</q> and saving replaces the old list completely. That works only until the first reveal.</p>
+    <figure>
+      <img src="howto/organizer-load.png" width="750" height="2184" alt="The organizer page on a phone. It says Signed in as Tester Org, organizer. The Year box shows next year. Status for that year: No list saved yet. The first door opens Nov 29 at 5:00 pm Central. Below, Load the list: a box with 24 made-up beer names pasted in, one per line, then Order with Shuffle for me selected and Keep this order (line 1 is Dec 1), a note that your browser sends the list when you save, and an orange Save 24 beers button.">
+      <figcaption>Before saving. The beer names here are made up.</figcaption>
+    </figure>
+    <figure>
+      <img src="howto/organizer-saved.png" width="702" height="964" alt="The status box after saving: 24 beers saved for next year, shown twice, then The first door opens Nov 29 at 5:00 pm Central, then one line per day: Dec 1 not revealed (opens Nov 29), Dec 2 not revealed (opens Nov 30), Dec 3 not revealed (opens Dec 1), and so on.">
+      <figcaption>After saving. The first bold line is the message for what you just did; the second is the status. No beer names are shown.</figcaption>
+    </figure>
+  </section>
+
+  <section id="order">
+    <h2>Will I see the order?</h2>
+    <p>Not from the page. After saving, the page does not show the list again: only <q>revealed</q> or <q>not revealed</q> per day, never a name. The server lets nobody read a beer before its reveal, the organizer included, so nobody can look ahead through the app.</p>
+    <p>But your own browser is what sends the list when you save, and the list you pasted came from your own note. So the page cannot promise more than it says: <q>anything else on your screen or clipboard is up to you.</q></p>
+    <p class="key">If you want the surprise too: pick <q>Shuffle for me</q>, save, and do not look any further. Close the note you pasted from and do not open it again until the season is over. Do not paste the clipboard anywhere else. With <q>Keep this order</q> you already know the order, because you typed it.</p>
+  </section>
+
+  <section id="fix">
+    <h2>How do I fix a typo in a beer that is not revealed yet?</h2>
+    <p>Use <q>Fix one beer</q> on the organizer page. It appears once a list is saved, for every day that is not revealed yet.</p>
+    <ol>
+      <li>Pick the <q>Day</q>, for example <q>Dec 9</q>.</li>
+      <li>Type the whole beer in <q>New beer name</q>, spelled correctly.</li>
+      <li>Tap <q>Replace this beer</q> and confirm. The box says <q>The old one cannot be seen or brought back.</q></li>
+      <li>The page reloads and says, for example, <q>Dec 9 replaced. It stays hidden until it is revealed.</q></li>
+    </ol>
+    <p>You will not see the beer you are replacing, so you need to know which day it is. With <q>Shuffle for me</q> you do not know that. Then the only way is to wait until the beer is revealed and live with the typo, or, before Nov 29 at 5:00 pm Central, replace the whole list.</p>
+    <p>A day disappears from the <q>Day</q> list about a minute before its reveal.</p>
+    <figure>
+      <img src="howto/organizer-fix.png" width="702" height="682" alt="The Fix one beer box: Replaces one beer that is not revealed yet, for example to fix a typo. You will not see the beer it replaces. A Day menu set to Dec 9, a New beer name box with a made-up name typed in, and a Replace this beer button.">
+      <figcaption>Fixing the beer for Dec 9.</figcaption>
+    </figure>
+  </section>
+
+  <section id="locked">
+    <h2>What can't I change once doors start opening?</h2>
+    <p>From the first reveal (Nov 29 at 5:00 pm Central) until the season is finished (Dec 31 at 6:00 pm Central):</p>
+    <ul>
+      <li>You cannot load or replace the whole list. The page says <q>Doors for</q> that year <q>have started opening, so the whole list can no longer be loaded or replaced.</q></li>
+      <li>You cannot change a beer that is already revealed, not even a typo.</li>
+      <li>You cannot remove a day. Every day keeps a beer.</li>
+      <li>A season that started without a list on this page cannot be moved onto it while it runs. The page says <q>This season uses the list from the daily job.</q> You can add it to the archive once it is finished.</li>
+    </ul>
+    <p>What you still can do: fix any beer that is not revealed yet (<a href="#fix">Fix one beer</a>), delete reviews, and download a backup.</p>
+    <p>Once the season is finished, its whole list can be replaced again, for example to fix a typo in the archive.</p>
+  </section>
+
+  <section id="archive">
+    <h2>How do I add last year to the archive?</h2>
+    <p>A season whose beers were not loaded on this page (the first season ran from the daily job) has no names in the archive. After Dec 31 at 6:00 pm Central its calendar is empty and says <q>The beers for</q> that year <q>are not in the archive yet.</q> The reviews are safe; they are filed by day.</p>
+    <ol>
+      <li>Wait until the season is finished: Dec 31 at 6:00 pm Central.</li>
+      <li>On the organizer page, type that year in <q>Year</q>. The status says <q>This season is finished. Everyone can see all its beers and reviews.</q></li>
+      <li>Paste the 24 beers <b>in the order they were revealed</b>: line 1 is the beer for Dec 1.</li>
+      <li class="key">Pick <q>Keep this order (line 1 is Dec 1)</q>. Do not use <q>Shuffle for me</q> here: reviews are filed by day, so a shuffled list would put every review next to the wrong beer.</li>
+      <li>Tap <q>Save 24 beers</q> and confirm.</li>
+    </ol>
+    <p>Everyone then sees that year's doors, everyone's reviews and the ranking with names. If you spot a mistake later, save the whole list again the same way; it replaces the old one.</p>
+  </section>
+
+  <section id="backup">
+    <h2>How do I download a backup, and what is left out during a running season?</h2>
+    <p>At the bottom of the organizer page, under <q>Backup</q>, tap <q>Download backup</q>. The page says <q>Preparing the backup.</q>, then saves a file named like <span class="url">beeradvent-backup-</span> plus the date, and shows a summary, for example <q>Backup downloaded: 30 revealed beers in 3 years, 11 reviews, 2 members.</q></p>
+    <p>The file has every revealed beer of every year, every review with its stars, comment and time, and every member's display name. Keep it somewhere safe, such as your own cloud storage. It has names and comments, no passwords. Bringing a backup back needs whoever set this up.</p>
+    <p>What is never in it:</p>
+    <ul>
+      <li>Beers that are not revealed yet. Nobody can read them, the organizer included. Keep your own copy of the list until Dec 24.</li>
+      <li>The group passcode.</li>
+      <li>The list of organizers, except you.</li>
+    </ul>
+    <p class="key">During a running season, reviews of the current season are left out for every day on which you have not posted your own review, because the organizer sees other people's reviews only after posting, like everyone else. The summary names those days, for example <q>Not included: reviews of</q> the year <q>for Dec 1, Dec 2, ...</q>, and ends with <q>Take another backup after the season ends.</q> So: take one backup in November and one after Dec 31 at 6:00 pm Central. The second one is complete.</p>
+    <figure>
+      <img src="howto/organizer-backup.png" width="750" height="796" alt="The Backup box after a download during a running season: Backup downloaded: 30 revealed beers in 3 years, 11 reviews, 2 members. Not included: reviews of this season for Dec 1 to Dec 6, because an organizer can read a running season's reviews of a day only after posting their own review for that day, until the season is finished. Take another backup after the season ends.">
+      <figcaption>A backup taken in early December. The days not yet reviewed by the organizer are left out.</figcaption>
+    </figure>
+  </section>
+
+  <section id="delete">
+    <h2>How do I delete a review?</h2>
+    <p>Open the door on the calendar. Each review has a <q>Delete</q> button for the organizer. Tap it and confirm <q>Delete the review by</q> that person. It cannot be undone.</p>
+    <p>During the season you see the other reviews of a beer only after posting your own, so post yours first. After a review is deleted, its author has to post again before they can read the others for that beer.</p>
+  </section>
+
+  <section id="people">
+    <h2>How do I remove someone or change the passcode?</h2>
+    <p>The organizer page cannot do either yet. Both need the database console or a small script, so ask whoever set this up. People who already joined stay members after a passcode change, so removing someone takes both steps.</p>
+  </section>
+
+  <section id="problems">
+    <h2>What if something goes wrong?</h2>
+    <p>The organizer page never half-saves a list: a list is saved completely or not at all. Every message, what it means and what to do:</p>
+
+    <h3>Before the page opens</h3>
+    <ul>
+      <li><q>This page is for the organizer. Open the calendar, join in any open door, then come back.</q> This browser has not joined. Join from the calendar first. In November, before the first reveal, no door of the new season is open: pick last year in the <q>Year</q> menu and join in one of its doors.</li>
+      <li><q>This page is for the organizer only.</q> You joined, but this sign-in is not the organizer. Check you are using your usual phone and the Home Screen icon. Otherwise ask whoever set this up.</li>
+      <li><q>Could not load. Check your connection, then reload the page.</q> or <q>Could not check who you are. Check your connection, then reload the page.</q> Connect, then reload.</li>
+      <li><q>The organizer page needs the reviews feature to be set up first.</q> or <q>Something went wrong. Reload the page.</q> Reload once. If it stays, ask whoever set this up.</li>
+    </ul>
+
+    <h3>Checking the status</h3>
+    <p>If the <q>Status for</q> box shows an error such as <q>You are offline. The status could not be checked. Connect and try again.</q>, connect and tap <q>Try again</q>.</p>
+
+    <h3>Problems with the pasted list</h3>
+    <p>These appear under the <q>Save 24 beers</q> button. Nothing was sent.</p>
+    <ul>
+      <li><q>The list has 23 beers. It needs exactly 24. Blank lines and lines starting with # are ignored.</q> Count your lines. Two beers on one line, or a missing line, are the usual causes. A line with a comma keeps only the part before the comma.</li>
+      <li><q>Line 5 of the list starts with a double quote that is never closed on the same line. Remove the quote or close it.</q> Fix that line.</li>
+      <li><q>Line 5 of the list is too long (over 100 characters) or has hidden characters. Fix it and try again.</q> Shorten it, or type it again by hand instead of pasting it.</li>
+    </ul>
+
+    <h3>Saving, fixing or backing up did not work</h3>
+    <p>The message starts with what happened, then names what it was about: <q>The list was not saved.</q>, <q>The beer was not replaced.</q> or <q>No backup was downloaded.</q></p>
+    <ul>
+      <li><q>You are offline.</q> Nothing was sent. Connect and try again.</li>
+      <li><q>Not confirmed.</q> ... <q>Check your connection, then check the status before trying again.</q> The connection was too slow to confirm. Despite the wording, it may have worked. Reload the page and look at the status: if it says <q>24 beers saved for</q> the year, the list is saved. For a fix, the status cannot show it; simply do the same fix again, it is safe. For a backup, check your downloads.</li>
+      <li><q>The server refused this.</q> The server did not allow it. The usual reasons: the first door opened in the meantime (the whole list is then locked), the day you were fixing was just revealed, or this sign-in is no longer the organizer. Reload the page to see the current status.</li>
+      <li><q>Something went wrong.</q> ... <q>Check your connection and try again.</q> Try again in a minute. If it keeps happening, ask whoever set this up.</li>
+    </ul>
+    <p>A fix also checks the new name: <q>Type a beer name of 1 to 100 characters, without hidden characters.</q> Type the name by hand.</p>
+
+    <h3>Anything else</h3>
+    <p>Ask whoever set this up.</p>
+  </section>
+
+  <footer><a href="organizer.html">Back to the organizer page</a> &middot; <a href="./">Back to the calendar</a></footer>
+</div>
+</body>
+</html>
