@@ -195,10 +195,22 @@ class ReviewsUI {
       requireOnline();
       const own = await withTimeout(this.F.getDoc(this.ownRef()));
       if (!this.fresh(token)) return;
-      if (!own.exists()) { this.renderForm(null); return; }
-      const all = await withTimeout(this.F.getDocs(this.reviewsCol()));
+      const finished = seasonFinished(this.door.year, Date.now());
+      if (!own.exists() && !finished) { this.renderForm(null); return; }
+      let all;
+      try {
+        all = await withTimeout(this.F.getDocs(this.reviewsCol()));
+      } catch (e) {
+        // The server did not treat the season as finished (its clock rules):
+        // fall back to "post yours first".
+        if (e && e.code === "permission-denied" && !own.exists()) { if (this.fresh(token)) this.renderForm(null); return; }
+        throw e;
+      }
       if (!this.fresh(token)) return;
-      this.renderList(all.docs.map((d) => ({ id: d.id, ...d.data() })), notice);
+      // Finished season (archive): everyone's reviews are open without posting.
+      this.renderList(all.docs.map((d) => ({ id: d.id, ...d.data() })),
+        notice || (!own.exists() ? "This season is finished, so everyone's reviews are open." : null),
+        !own.exists());
     } catch (e) {
       if (!this.fresh(token)) return;
       this.renderLoadError(e);
@@ -369,7 +381,7 @@ class ReviewsUI {
     }
   }
 
-  renderList(reviews, notice) {
+  renderList(reviews, notice, canAdd = false) {
     const uid = this.auth.currentUser.uid;
     const ms = (t) => (t && typeof t.toMillis === "function" ? t.toMillis() : 0);
     reviews.sort((a, b) => ms(a.created) - ms(b.created));
@@ -395,14 +407,19 @@ class ReviewsUI {
         buttons.length ? el("div", { class: "row" }, ...buttons) : null);
     });
 
+    // Reviews can still be added for last season (rules: this year or last year).
+    const lateOk = canAdd && this.door.year >= new Date().getUTCFullYear() - 1;
     this.show(
       notice ? el("p", { class: "muted", id: "rv-notice", text: notice }) : null,
-      el("div", { class: "avg" },
+      n ? el("div", { class: "avg" },
         el("span", { class: "big", text: avg.toFixed(1) }),
         el("span", { class: "glyphs", "aria-hidden": "true", text: starText(Math.round(avg)) }),
-        el("span", { class: "muted", text: `average from ${n} ${n === 1 ? "review" : "reviews"}` })),
+        el("span", { class: "muted", text: `average from ${n} ${n === 1 ? "review" : "reviews"}` }))
+        : el("p", { class: "muted", text: "No reviews for this beer." }),
       el("ul", null, ...items),
-      el("div", { class: "row" }, el("button", { type: "button", class: "small", text: "Refresh", onclick: () => this.load() })),
+      el("div", { class: "row" },
+        lateOk ? el("button", { type: "button", class: "small", text: "Write your review", onclick: () => this.renderForm(null) }) : null,
+        el("button", { type: "button", class: "small", text: "Refresh", onclick: () => this.load() })),
       err
     );
   }
@@ -437,7 +454,14 @@ class Ranking {
     this.state = window.beerAdventState || null;
     this.who = null;
     this.token = 0;
-    document.addEventListener("beeradvent:year", (e) => { this.state = e.detail; this.idle(); });
+    // The calendar re-publishes its state on every render; only a new year
+    // (or new beers) resets the ranking box.
+    document.addEventListener("beeradvent:year", (e) => {
+      const key = (d) => d && `${d.year}|${d.mode}|${Object.keys(d.beers || {}).length}`;
+      const changed = key(e.detail) !== key(this.state) || !this.shown;
+      this.state = e.detail;
+      if (changed) this.idle();
+    });
     ui.listeners.push(() => this.start());
     this.start();
   }
@@ -465,6 +489,7 @@ class Ranking {
 
   idle() {
     if (!this.box || !this.state || this.state.mode === "pending") return;
+    this.shown = true;
     this.token++;
     const year = this.state.year;
     const heading = el("h2", { text: `Ranking for ${year}` });

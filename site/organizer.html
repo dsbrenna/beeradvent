@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Beer Advent organizer</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151413" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+<style>
+  :root {
+    --bg: #f7f6f3; --surface: #ffffff; --text: #1c1a17; --muted: #6b665f; --faint: #a29d95;
+    --line: #e2dfd9; --accent: #a8430f; --on-accent: #ffffff; --radius: 8px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151413; --surface: #1f1d1b; --text: #ece9e4; --muted: #a09a92; --faint: #6a655e;
+      --line: #34312d; --accent: #e8955a; --on-accent: #1a1208;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 16px; line-height: 1.5; color: var(--text); background: var(--bg);
+    padding: calc(env(safe-area-inset-top) + 24px) calc(env(safe-area-inset-right) + 16px)
+      calc(env(safe-area-inset-bottom) + 32px) calc(env(safe-area-inset-left) + 16px);
+  }
+  .wrap { max-width: 680px; margin: 0 auto; }
+  h1 { margin: 0; font-size: 1.5rem; font-weight: 650; line-height: 1.2; }
+  h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 8px; }
+  .sub { margin: 4px 0 20px; color: var(--muted); font-size: .95rem; }
+  p { margin: 0 0 10px; }
+  a { color: var(--accent); }
+  .muted { color: var(--muted); font-size: .9rem; }
+  .strong { font-weight: 600; }
+  .err { color: var(--accent); font-weight: 500; }
+  .err:empty, .muted:empty { display: none; }
+  .ok { font-weight: 600; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+  label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
+  .row label { display: inline; margin: 0; }
+  input[type=text], input[type=number], textarea, select {
+    font: inherit; font-size: 16px; color: var(--text); background: var(--bg);
+    border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px;
+  }
+  input[type=text], textarea { width: 100%; }
+  input[type=number] { width: 7em; }
+  textarea { min-height: 200px; resize: vertical; font-family: ui-monospace, Menlo, monospace; font-size: 14px; }
+  fieldset { border: 0; padding: 0; margin: 12px 0 0; }
+  legend { font-size: .9rem; color: var(--muted); padding: 0; }
+  .opt { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  .opt label { display: inline; margin: 0; color: var(--text); font-size: .95rem; }
+  .opt input { width: 20px; height: 20px; }
+  button {
+    font: inherit; font-weight: 500; min-height: 44px; padding: 8px 18px;
+    border-radius: var(--radius); border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button:disabled { opacity: .6; }
+  ul.days { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: 1fr; gap: 0; }
+  @media (min-width: 560px) { ul.days { grid-template-columns: 1fr 1fr; column-gap: 24px; } }
+  ul.days li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); font-size: .9rem; color: var(--muted); }
+  ul.days li.on { color: var(--text); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Organizer</h1>
+  <p class="sub">Load the beer list for a year. Nobody can see a beer before it is revealed, you included.</p>
+  <main id="org-main" aria-live="polite"><p class="muted">Loading.</p></main>
+  <p><a href="./">Back to the calendar</a></p>
+</div>
+<script type="module" src="organizer.js"></script>
+</body>
+</html>
