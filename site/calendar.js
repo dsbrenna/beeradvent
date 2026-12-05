@@ -55,6 +55,7 @@ let failed = false;
 let notice = "";
 let fb = null;          // Firebase connection, when configured
 let listToken = null;   // seasons/{year}.updated in ms, for cache validation
+let fsFailed = false;   // the last Firestore check failed (retry it)
 
 // ---------- cache (revealed names only; never anything unrevealed) ----------
 
@@ -272,6 +273,7 @@ async function loadFirestore() {
     if (navigator.onLine === false) throw Object.assign(new Error("offline"), { code: "offline" });
     const season = await withTimeout(F.getDoc(F.doc(db, "seasons", String(viewYear))));
     if (!season.exists()) {
+      fsFailed = false;
       dropCache(viewYear);
       if (mode === "firestore") { setBeers({}, viewYear); }
       notice = "";
@@ -303,6 +305,7 @@ async function loadFirestore() {
     // be ahead of the server, but be strict).
     const open = new Set(openDays(viewYear, nowMs()));
     beers = Object.fromEntries(Object.entries(beers).filter(([d]) => open.has(Number(d))));
+    fsFailed = false;
     writeCache(viewYear, listToken, beers);
     mode = "firestore";
     setBeers(beers, viewYear);
@@ -318,7 +321,11 @@ async function loadFirestore() {
       notice = "Could not reach the server, so this shows the doors saved on this phone. The page will try again.";
       render();
     } else if (isCurrent) {
-      if (mode !== "json") { mode = "pending"; loadJson(); }
+      // No saved doors: show revealed.json (all a list-less season needs) and
+      // say that Firestore doors may be missing; retried every minute.
+      fsFailed = true;
+      notice = "Could not reach the server. Some doors may be missing; the page will try again.";
+      if (mode !== "json") { mode = "pending"; loadJson(); } else render();
     } else {
       failed = true;
       notice = `Could not load ${viewYear}. Check your connection and try again.`;
@@ -367,7 +374,7 @@ async function fillYearPicker() {
 let lastFetch = 0;
 function refresh() {
   lastFetch = Date.now();
-  if (mode === "firestore" && fb && !fb.error) return loadFirestore();
+  if (fb && (mode === "firestore" || fsFailed)) return loadFirestore();
   if (mode === "json" || (mode === "pending" && isCurrent)) return loadJson();
   return null;
 }
@@ -389,7 +396,8 @@ async function start() {
   if (!c || c.error) {
     fb = null;
     if (!isCurrent && !cache) { mode = "none"; loaded = true; render(); }
-    else if (cache && c && c.error) { notice = "Could not reach the server, so this shows the doors saved on this phone. The page will try again."; render(); }
+    else if (cache && c && c.error) { notice = "Could not reach the server, so this shows the doors saved on this phone. Reload the page to try again."; render(); }
+    else if (!cache && c && c.error && isCurrent) { notice = "Could not reach the server. Some doors may be missing until you reload the page."; render(); }
     else if (cache && !c && isCurrent) { mode = "pending"; loadJson(); }
     return;
   }
@@ -402,7 +410,7 @@ async function start() {
 setInterval(() => {
   if (centralDay(dataYear, nowMs()) !== lastDay) render(); else renderStatus();
   const waiting = loaded && mode !== "none" && latest < DAYS && nowMs() >= revealAt(dataYear, latest + 1);
-  const retry = (failed && !loaded) || (notice && mode === "firestore");
+  const retry = (failed && !loaded) || (notice && fb && (mode === "firestore" || fsFailed));
   if ((waiting || retry) && Date.now() - lastFetch > RETRY_MS) refresh();
 }, 1000);
 document.addEventListener("visibilitychange", () => {

@@ -331,6 +331,14 @@ for (const [engineName, engine, device] of ENGINES) {
       assert.equal(await openCount(page), 7);
       assert.equal(await page.locator(`#grid button[aria-label*="${NAME(PAST, 7)}"]`).count(), 1);
       await context.close();
+      // A phone with nothing saved, Firestore blocked from the start: a plain notice, no names.
+      const fresh = await browser.newContext({ ...devices[device] });
+      await fresh.route(/127\.0\.0\.1:8085/, (r) => r.abort());
+      const p2 = await fresh.newPage();
+      await p2.goto(base() + `/?emulator=1&now=${PAST}-12-05T23:30:00Z`);
+      await waitIn(p2.locator("#notice"), "Could not reach the server. Some doors may be missing; the page will try again.", 30000);
+      assert.equal(await openCount(p2), 0);
+      await fresh.close();
     } finally { await browser.close(); }
   });
 
