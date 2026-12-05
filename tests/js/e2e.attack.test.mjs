@@ -13,7 +13,7 @@ import { join as pjoin } from "node:path";
 import { devices } from "playwright";
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { doc, setDoc, getDocs, collection, setLogLevel } from "firebase/firestore";
-import { ROOT, PREVIEW_YEAR, buildPreview, serve, inviteHashFromScript, chromium, assertNoForbiddenRequests } from "./helpers.mjs";
+import { ROOT, PREVIEW_YEAR, buildPreview, serve, inviteHashFromScript, rulesText, chromium, assertNoForbiddenRequests } from "./helpers.mjs";
 
 afterEach(assertNoForbiddenRequests);
 
@@ -29,7 +29,10 @@ let env, dir, server, port, browser;
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: PROJECT,
-    firestore: { rules: readFileSync(pjoin(ROOT, "firestore.rules"), "utf8"), host: "127.0.0.1", port: 8085 },
+    // v2: last year is an open archive under the real rules; these tests are
+    // about "post yours first", so they load the rules with only the archive
+    // switched off (see rulesText in helpers.mjs and tests/js/e2e.v2.test.mjs).
+    firestore: { rules: rulesText({ archive: false }), host: "127.0.0.1", port: 8085 },
   });
   dir = buildPreview();
   ({ server, port } = await serve(dir));
@@ -69,7 +72,10 @@ async function newPage(context) {
 }
 async function openDoor(page, day) {
   if (await page.locator("#dlg[open]").count()) await page.locator("#dlg form[method=dialog] button").click();
-  await page.locator(`#grid button[aria-label^="December ${day}:"]`).click();
+  // v2: the page now works out "today" from the shown season's year (before v2
+  // it used a hard-coded year, so ?now in last year never marked a door today),
+  // so Dec 5 reads "December 5, today: ...". Match both label forms.
+  await page.locator(`#grid button[aria-label^="December ${day}:"], #grid button[aria-label^="December ${day},"]`).click();
   await page.waitForSelector("#dlg[open] #rv");
 }
 async function join(page, name) {

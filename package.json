@@ -6,8 +6,11 @@
   "scripts": {
     "emulators": "sh scripts/firebase.sh emulators:start --project demo-beeradvent",
     "test:rules": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only firestore \"node --test --test-concurrency=1 tests/js/rules.test.mjs\"",
+    "test:rules-v2": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only firestore \"node --test --test-concurrency=1 tests/js/rules.v2.test.mjs\"",
     "test:e2e": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only auth,firestore \"node --test --test-concurrency=1 tests/js/e2e.test.mjs\"",
+    "test:e2e-v2": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only auth,firestore \"node --test --test-concurrency=1 tests/js/e2e.v2.test.mjs\"",
     "test:placeholder": "node --test --test-concurrency=1 tests/js/placeholder.test.mjs",
+    "test:season": "node --test --test-concurrency=1 tests/js/season.test.mjs",
     "test:attack-rules": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only firestore \"node --test --test-concurrency=1 tests/js/rules.attack.test.mjs\"",
     "test:attack-e2e": "sh scripts/firebase.sh emulators:exec --project demo-beeradvent --only auth,firestore \"node --test --test-concurrency=1 tests/js/e2e.attack.test.mjs\""
   },

@@ -8,6 +8,9 @@ rules_version = '2';
 //   admins/{uid}         any fields                      created by the owner in the console
 //   years/{year}/days/{day}/reviews/{uid}
 //                        { uid, name, year, day, stars, comment, created, updated }
+//   seasons/{year}       { year, days, updated }         a year's list exists (no names)
+//   seasons/{year}/beers/{day}
+//                        { year, day, name }             readable only once revealed
 //
 // Anything not matched below is denied.
 
@@ -24,7 +27,24 @@ service cloud.firestore {
     // When reviews for a beer open. true: at its reveal (5 pm Central, LEAD_DAYS
     // before its day). false: on the beer's own day (midnight Central, 06:00 UTC).
     function reviewsOpenAtReveal() { return true; } // REVIEWS_OPEN_AT_REVEAL (awaiting owner)
-    function leadDays() { return 2; }               // LEAD_DAYS, also in src/send_beer.py and site/index.html
+    function leadDays() { return 2; }               // LEAD_DAYS, also in src/send_beer.py and site/season.js
+    function beerNameMaxChars() { return 100; }     // BEER_NAME_MAX_CHARS in site/season.js
+
+    // ---- Season clock. All reveal and archive checks use the real request.time. ----
+    // Beer for Dec D of year Y is revealed at 23:00 UTC on Dec D minus LEAD_DAYS
+    // (5 pm Central), the same moment as send_beer.py and revealAt() in site/season.js.
+    function revealAt(y, d) {
+      return timestamp.date(y, 12, d) - duration.value(leadDays(), 'd') + duration.value(23, 'h');
+    }
+    function isRevealed(y, d) { return request.time >= revealAt(y, d); }
+    // A season is finished (archive) from 00:00 UTC on Jan 1 of the next year.
+    // Then every member may read all of its reviews, and admins may load or fix
+    // its list. ARCHIVE_CUTOFF; mirrored by seasonFinished() in site/season.js.
+    function seasonFinished(y) { return request.time >= timestamp.date(y + 1, 1, 1); }
+    // Doors of year Y have started opening (door 1 revealed) and the season is not finished.
+    function seasonRunning(y) { return isRevealed(y, 1) && !seasonFinished(y); }
+    function canonicalYear(year) { return year.matches('^20[0-9][0-9]$'); }
+    function canonicalDay(day) { return day.matches('^([1-9]|1[0-9]|2[0-4])$'); }
 
     function signedIn() { return request.auth != null; }
     function isMember() {
@@ -42,8 +62,9 @@ service cloud.firestore {
     // U+200C stay allowed because emoji sequences and some scripts need them.
     // (?s) lets . cross newlines so a newline cannot hide a banned character.
     // Mirrored by validDisplayName() in site/reviews.js.
-    function validName(n) {
-      return n is string && n.size() >= 1 && n.size() <= nameMaxChars()
+    function validName(n) { return validText(n, nameMaxChars()); }
+    function validText(n, max) {
+      return n is string && n.size() >= 1 && n.size() <= max
         && !n.matches('(?s).*[\\p{Cc}\\x{00AD}\\x{061C}\\x{180E}\\x{200B}\\x{200E}\\x{200F}\\x{2028}-\\x{202E}\\x{2060}-\\x{2064}\\x{2066}-\\x{206F}\\x{FEFF}\\x{FFF9}-\\x{FFFB}].*')
         && n.matches('(?s).*[^\\p{Z}\\p{Cc}\\p{Cf}\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}].*');
     }
@@ -57,6 +78,10 @@ service cloud.firestore {
 
     match /members/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
+      // Admins may list every member (display names) for the backup. This also
+      // shows them each member's invite hash, which is the hash of the passcode
+      // the admin already knows.
+      allow list: if isAdmin();
       allow create: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['name', 'invite'])
@@ -67,7 +92,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/invites/$(request.resource.data.invite));
       // No updates: there is no rename UI, and renaming was the easy way to
       // post under another member's name. Member docs are write-once.
-      allow update, list, delete: if false;
+      allow update, delete: if false;
     }
 
     // Admin list is owner-managed. A user may check only whether they are one.
@@ -91,8 +116,7 @@ service cloud.firestore {
       // Central), the same rule as send_beer.py and openAt() in site/index.html.
       // Reviews open then, or at midnight Central on Dec D, per reviewsOpenAtReveal().
       function reviewsOpen() {
-        return (reviewsOpenAtReveal()
-            && request.time >= timestamp.date(int(year), 12, int(day)) - duration.value(leadDays(), 'd') + duration.value(23, 'h'))
+        return (reviewsOpenAtReveal() && isRevealed(int(year), int(day)))
           || (!reviewsOpenAtReveal()
             && request.time >= timestamp.date(int(year), 12, int(day)) + duration.value(6, 'h'));
       }
@@ -109,12 +133,13 @@ service cloud.firestore {
       }
 
       // Your own review: always readable by you (so the page can ask "have I posted?").
-      // Everyone else's: readable only once your own review for this year and day exists.
+      // Everyone else's: readable once your own review for this year and day
+      // exists, or by every member once the season is finished (archive).
       allow get: if isMember() && validPath()
-        && (request.auth.uid == uid || postedHere());
+        && (request.auth.uid == uid || postedHere() || seasonFinished(int(year)));
       // The page runs an unfiltered query on this one collection. The rule
       // depends only on path variables, so it is provable for that query.
-      allow list: if isMember() && validPath() && postedHere();
+      allow list: if isMember() && validPath() && (postedHere() || seasonFinished(int(year)));
 
       allow create: if isMember()
         && validPath()
@@ -139,6 +164,62 @@ service cloud.firestore {
         && validFields(request.resource.data);
 
       allow delete: if adminCanDelete() && isAdmin();
+    }
+
+    // Backup: admins may list every review in every year, by a collection-group
+    // query or a per-day query. This is the only admin read exemption. It means
+    // an admin can technically read a current-season review before posting
+    // their own (the page does not do it outside the backup).
+    match /{path=**}/reviews/{rid} {
+      allow list: if isAdmin();
+    }
+
+    // ---- Beer lists. ----
+    // The season doc says a list exists (no names). Public, so the calendar
+    // works without joining.
+    match /seasons/{year} {
+      function validSeason() {
+        return request.resource.data.keys().hasOnly(['year', 'days', 'updated'])
+          && request.resource.data.keys().hasAll(['year', 'days', 'updated'])
+          && request.resource.data.year == int(year)
+          && request.resource.data.days == 24
+          && request.resource.data.updated == request.time;
+      }
+      allow get, list: if true;
+      // A list can be created or removed only while no door of that year is
+      // open: before door 1 is revealed, or once the season is finished
+      // (archive). A running season cannot be switched to a Firestore list.
+      allow create, delete: if isAdmin() && canonicalYear(year)
+        && int(year) <= request.time.year() + 1
+        && !seasonRunning(int(year))
+        && (request.method == 'delete' || validSeason());
+      // Updates only refresh `updated` (the page uses it to drop stale caches).
+      allow update: if isAdmin() && canonicalYear(year) && validSeason();
+
+      // A beer is readable by anyone, signed in or not, only once request.time
+      // has reached its reveal. Before that nobody can read it, admins included.
+      // The rule depends only on the path and the clock (never on the document),
+      // so it cannot be used to learn anything about an unrevealed beer, and a
+      // missing beer after its reveal reads as "not found".
+      match /beers/{day} {
+        allow get: if canonicalYear(year) && canonicalDay(day) && isRevealed(int(year), int(day));
+        allow list: if false;
+        // Admins write blind: a beer can be created, replaced or deleted while it
+        // is unrevealed, or at any time once the season is finished (archive).
+        // A revealed beer of a running season is locked. Writing needs the
+        // season doc to exist after the write (same batch is fine).
+        allow create, update: if isAdmin() && canonicalYear(year) && canonicalDay(day)
+          && int(year) <= request.time.year() + 1
+          && existsAfter(/databases/$(database)/documents/seasons/$(year))
+          && (!isRevealed(int(year), int(day)) || seasonFinished(int(year)))
+          && request.resource.data.keys().hasOnly(['year', 'day', 'name'])
+          && request.resource.data.keys().hasAll(['year', 'day', 'name'])
+          && request.resource.data.year == int(year)
+          && request.resource.data.day == int(day)
+          && validText(request.resource.data.name, beerNameMaxChars());
+        allow delete: if isAdmin() && canonicalYear(year) && canonicalDay(day)
+          && (!isRevealed(int(year), int(day)) || seasonFinished(int(year)));
+      }
     }
   }
 }

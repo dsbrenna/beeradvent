@@ -41,24 +41,39 @@ function envFor(projectId, rules) {
   return initializeTestEnvironment({ projectId, firestore: { rules } });
 }
 
-let env;
-before(async () => { env = await envFor("demo-rules-main", RULES); });
-after(async () => { await env.cleanup(); });
+// v2: finished seasons (from Jan 1 of the next year) are an open archive for
+// members, so last year's reviews are readable without posting under the real
+// rules. The "post yours first" tests below therefore run twice: against RULES
+// with only seasonFinished() switched off (envPre, so last year behaves like a
+// running season and the test works year-round), and, where the real clock
+// allows, against the real RULES on the current season (tests/js/rules.v2.test.mjs).
+const ARCHIVE_FN = "function seasonFinished(y) { return request.time >= timestamp.date(y + 1, 1, 1); }";
+const RULES_NO_ARCHIVE = RULES.replace(ARCHIVE_FN, "function seasonFinished(y) { return false; }");
+
+let env, envPre;
+before(async () => {
+  assert.notEqual(RULES_NO_ARCHIVE, RULES, "archive function not found in firestore.rules");
+  env = await envFor("demo-rules-main", RULES);
+  envPre = await envFor("demo-rules-prearchive", RULES_NO_ARCHIVE);
+});
+after(async () => { await env.cleanup(); await envPre.cleanup(); });
 beforeEach(async () => {
-  await env.clearFirestore();
-  await env.withSecurityRulesDisabled(async (ctx) => {
-    const db = ctx.firestore();
-    await setDoc(doc(db, "invites", HASH), { note: "test invite" });
-    await setDoc(doc(db, "admins", "admin1"), { note: "test admin" });
-  });
+  for (const e of [env, envPre]) {
+    await e.clearFirestore();
+    await e.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "invites", HASH), { note: "test invite" });
+      await setDoc(doc(db, "admins", "admin1"), { note: "test admin" });
+    });
+  }
 });
 
-const db = (uid) => env.authenticatedContext(uid).firestore();
+const db = (uid, e = env) => e.authenticatedContext(uid).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
 const NAMES = { alice: "Tester A", bob: "Tester B", carol: "Tester C", admin1: "Tester Admin" };
 
-async function join(uid, name = NAMES[uid]) {
-  await assertSucceeds(setDoc(doc(db(uid), "members", uid), { name, invite: HASH }));
+async function join(uid, name = NAMES[uid], e = env) {
+  await assertSucceeds(setDoc(doc(db(uid, e), "members", uid), { name, invite: HASH }));
 }
 function reviewRef(d, uid, year = Y, day = "5") {
   return doc(d, "years", year, "days", day, "reviews", uid);
@@ -69,8 +84,8 @@ function reviewData(uid, over = {}, year = PAST_YEAR, day = 5) {
     created: serverTimestamp(), updated: serverTimestamp(), ...over,
   };
 }
-async function post(uid, year = Y, day = "5", over = {}) {
-  await assertSucceeds(setDoc(reviewRef(db(uid), uid, year, day), reviewData(uid, over, Number(year), Number(day))));
+async function post(uid, year = Y, day = "5", over = {}, e = env) {
+  await assertSucceeds(setDoc(reviewRef(db(uid, e), uid, year, day), reviewData(uid, over, Number(year), Number(day))));
 }
 
 // ---------- config mirror ----------
@@ -94,10 +109,12 @@ test("rules settings mirror REVIEWS_CONFIG in site/reviews.js", () => {
   }
   // The lead also lives in the reveal scripts and the calendar page.
   const py = readFileSync(new URL("../../src/send_beer.py", import.meta.url), "utf8");
-  const html = readFileSync(new URL("../../site/index.html", import.meta.url), "utf8");
+  const season = readFileSync(new URL("../../site/season.js", import.meta.url), "utf8");
   const rulesLead = pick(/function leadDays\(\)\s*\{\s*return\s+(\d+);/, RULES);
   assert.equal(pick(/^LEAD_DAYS = (\d+)/m, py), rulesLead, "send_beer.py LEAD_DAYS");
-  assert.equal(pick(/var LEAD_DAYS = (\d+);/, html), rulesLead, "index.html LEAD_DAYS");
+  assert.equal(pick(/export const LEAD_DAYS = (\d+);/, season), rulesLead, "site/season.js LEAD_DAYS");
+  assert.equal(pick(/export const BEER_NAME_MAX_CHARS = (\d+);/, season),
+    pick(/function beerNameMaxChars\(\)\s*\{\s*return\s+(\d+);/, RULES), "beer name cap");
   assert.equal(rulesLead, "2");
 });
 
@@ -282,14 +299,15 @@ test("comment boundary: exactly the cap is allowed, empty allowed while COMMENT_
 
 // ---------- reading reviews ----------
 
-test("cannot read others' reviews before posting your own, by get and by list", async () => {
-  await join("alice");
-  await join("bob");
-  await post("alice");
-  await assertFails(getDoc(reviewRef(db("bob"), "alice")));
-  await assertFails(getDocs(collection(db("bob"), "years", Y, "days", "5", "reviews")));
+test("cannot read others' reviews before posting your own, by get and by list (running season; archive off)", async () => {
+  const e = envPre;
+  await join("alice", undefined, e);
+  await join("bob", undefined, e);
+  await post("alice", Y, "5", {}, e);
+  await assertFails(getDoc(reviewRef(db("bob", e), "alice")));
+  await assertFails(getDocs(collection(db("bob", e), "years", Y, "days", "5", "reviews")));
   // Own (missing) review is still checkable, which is how the page decides what to show.
-  const own = await assertSucceeds(getDoc(reviewRef(db("bob"), "bob")));
+  const own = await assertSucceeds(getDoc(reviewRef(db("bob", e), "bob")));
   assert.equal(own.exists(), false);
 });
 
@@ -314,16 +332,17 @@ test("after posting, the page's query (unfiltered list of one day) succeeds and 
   await assertSucceeds(getDoc(reviewRef(db("bob"), "alice")));
 });
 
-test("posting for one day does not unlock another day or another year", async () => {
-  await join("alice");
-  await join("bob");
-  await post("alice", Y, "5");
-  await post("alice", Y, "6");
-  await post("bob", Y, "5");
-  await assertFails(getDocs(collection(db("bob"), "years", Y, "days", "6", "reviews")));
-  await assertFails(getDoc(reviewRef(db("bob"), "alice", Y, "6")));
+test("posting for one day does not unlock another day or another year (running season; archive off)", async () => {
+  const e = envPre;
+  await join("alice", undefined, e);
+  await join("bob", undefined, e);
+  await post("alice", Y, "5", {}, e);
+  await post("alice", Y, "6", {}, e);
+  await post("bob", Y, "5", {}, e);
+  await assertFails(getDocs(collection(db("bob", e), "years", Y, "days", "6", "reviews")));
+  await assertFails(getDoc(reviewRef(db("bob", e), "alice", Y, "6")));
   const otherYear = String(PAST_YEAR - 1);
-  await assertFails(getDocs(collection(db("bob"), "years", otherYear, "days", "5", "reviews")));
+  await assertFails(getDocs(collection(db("bob", e), "years", otherYear, "days", "5", "reviews")));
 });
 
 test("collection group and filtered cross-day queries are denied", async () => {

@@ -24,28 +24,8 @@ const REVIEWS_CONFIG = {
   LEAD_DAYS: 2,             // same as LEAD_DAYS in src/send_beer.py and site/index.html
 };
 
-const SDK = "https://www.gstatic.com/firebasejs/13.4.0"; // pinned; keep in step with package.json "firebase"
-const TIMEOUT_MS = 15000;
-const EMULATOR = { auth: "http://127.0.0.1:9099", firestoreHost: "127.0.0.1", firestorePort: 8085 };
-const EMULATOR_CONFIG = {
-  apiKey: "demo-api-key",
-  authDomain: "demo-beeradvent.firebaseapp.com",
-  projectId: "demo-beeradvent",
-  appId: "demo-app",
-};
-
-function emulatorMode() {
-  const h = location.hostname;
-  const local = h === "localhost" || h === "127.0.0.1" || h === "[::1]";
-  return local && new URLSearchParams(location.search).get("emulator") === "1";
-}
-
-function usableConfig(c) {
-  if (!c || typeof c !== "object") return false;
-  return ["apiKey", "authDomain", "projectId", "appId"].every(
-    (k) => typeof c[k] === "string" && c[k].length > 0 && !/PASTE_/.test(c[k])
-  );
-}
+import { connect, el, withTimeout, requireOnline, whoAmI } from "./fb.js";
+import { DAYS, rankBeers, seasonFinished } from "./season.js";
 
 // Display names: mirrors validName() in firestore.rules. At least one visible
 // character; no control or invisible format characters (zero-width space, bidi
@@ -67,40 +47,18 @@ async function inviteHash(passcode) {
 }
 
 async function start() {
-  const emu = emulatorMode();
-  let config = EMULATOR_CONFIG;
-  if (!emu) {
-    try {
-      config = (await import("./firebase-config.js")).firebaseConfig;
-    } catch (e) {
-      return; // no config file: feature off
-    }
-    if (!usableConfig(config)) return; // placeholder: feature off
-  }
+  const c = await connect();
+  if (!c) return; // placeholder or missing config: feature off, nothing touched
   const dlg = document.getElementById("dlg");
   if (!dlg || typeof dlg.showModal !== "function" || !window.crypto || !crypto.subtle) return;
-
-  let appMod, authMod, fsMod;
-  try {
-    [appMod, authMod, fsMod] = await Promise.all([
-      import(`${SDK}/firebase-app.js`),
-      import(`${SDK}/firebase-auth.js`),
-      import(`${SDK}/firebase-firestore.js`),
-    ]);
-  } catch (e) {
+  if (c.error) {
     // Configured, but the SDK did not download (offline at page load, or blocked).
     // Say so inside each opened door instead of failing silently.
     showUnavailable(dlg);
     return;
   }
-  const app = appMod.initializeApp(config);
-  const auth = authMod.getAuth(app);
-  const db = fsMod.getFirestore(app);
-  if (emu) {
-    authMod.connectAuthEmulator(auth, EMULATOR.auth, { disableWarnings: true });
-    fsMod.connectFirestoreEmulator(db, EMULATOR.firestoreHost, EMULATOR.firestorePort);
-  }
-  new ReviewsUI(dlg, auth, authMod, db, fsMod, emu);
+  const ui = new ReviewsUI(dlg, c.auth, c.A, c.db, c.F, c.emu);
+  new Ranking(c, ui);
 }
 
 function showUnavailable(dlg) {
@@ -113,35 +71,9 @@ function showUnavailable(dlg) {
 
 // ---------- small helpers ----------
 
-function el(tag, attrs, ...kids) {
-  const e = document.createElement(tag);
-  if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v === null || v === undefined || v === false) continue;
-      if (k === "class") e.className = v;
-      else if (k === "text") e.textContent = v;
-      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-      else e.setAttribute(k, v === true ? "" : v);
-    }
-  }
-  for (const k of kids) if (k) e.append(k);
-  return e;
-}
-
 function starText(n) {
   return "★".repeat(n) + "☆".repeat(5 - n);
 }
-
-function withTimeout(promise) {
-  let t;
-  const timer = new Promise((_, reject) => {
-    t = setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "timeout" })), TIMEOUT_MS);
-  });
-  return Promise.race([promise, timer]).finally(() => clearTimeout(t));
-}
-
-class OfflineError extends Error { constructor() { super("offline"); this.code = "offline"; } }
-function requireOnline() { if (navigator.onLine === false) throw new OfflineError(); }
 
 const STYLE = `
 dialog#dlg { max-height: calc(100dvh - 32px); overflow-y: auto; }
@@ -184,6 +116,7 @@ class ReviewsUI {
     Object.assign(this, { dlg, auth, A: authMod, db, F: fsMod, emu });
     this.member = undefined; // undefined = not checked yet, null = not a member, else { name }
     this.admin = false;
+    this.listeners = []; // called after joining (the ranking listens)
     this.door = null;
     this.token = 0;
     document.head.append(el("style", { text: STYLE }));
@@ -209,7 +142,7 @@ class ReviewsUI {
   open(detail) {
     const day = Number(detail && detail.day);
     const year = Number(detail && detail.year);
-    if (!(day >= 1 && day <= 24) || !(year >= 2000)) { this.box.hidden = true; return; }
+    if (!(day >= 1 && day <= DAYS) || !/^[0-9]{4}$/.test(String(year))) { this.box.hidden = true; return; }
     this.door = { day, year };
     this.box.hidden = false;
     this.load();
@@ -252,7 +185,7 @@ class ReviewsUI {
         requireOnline();
         const snap = await withTimeout(this.F.getDoc(this.F.doc(this.db, "members", user.uid)));
         this.member = snap.exists() ? { name: snap.data().name } : null;
-        if (this.member && REVIEWS_CONFIG.ADMIN_CAN_DELETE) {
+        if (this.member) {
           const a = await withTimeout(this.F.getDoc(this.F.doc(this.db, "admins", user.uid)));
           this.admin = a.exists();
         }
@@ -314,9 +247,8 @@ class ReviewsUI {
         await withTimeout(this.F.setDoc(this.F.doc(this.db, "members", uid), { name: n, invite: hash }));
         this.member = { name: n };
         this.admin = false;
-        if (REVIEWS_CONFIG.ADMIN_CAN_DELETE) {
-          try { this.admin = (await withTimeout(this.F.getDoc(this.F.doc(this.db, "admins", uid)))).exists(); } catch (e) { /* not fatal */ }
-        }
+        try { this.admin = (await withTimeout(this.F.getDoc(this.F.doc(this.db, "admins", uid)))).exists(); } catch (e) { /* not fatal */ }
+        this.listeners.forEach((f) => f());
         if (this.fresh(token)) this.load();
       } catch (e) {
         btn.disabled = false; btn.textContent = "Join";
@@ -487,6 +419,125 @@ class ReviewsUI {
         ? "You are offline. The review was not deleted."
         : "The review was not deleted. Check your connection and try again.";
     }
+  }
+}
+
+// ---------- organizer link and per-year ranking ----------
+
+// Ranking of a year's beers by average stars, under the calendar.
+// Finished season (from Jan 1 of the next year): every review of the year,
+// readable by every member (24 queries, one per day, on "Show ranking").
+// Current season: only the beers this person has reviewed, because the others'
+// reviews are hidden until you post yours (one read per open door to check
+// your own review, then one query per reviewed day).
+class Ranking {
+  constructor(c, ui) {
+    Object.assign(this, { c, ui, F: c.F, db: c.db });
+    this.box = document.getElementById("ranking");
+    this.state = window.beerAdventState || null;
+    this.who = null;
+    this.token = 0;
+    document.addEventListener("beeradvent:year", (e) => { this.state = e.detail; this.idle(); });
+    ui.listeners.push(() => this.start());
+    this.start();
+  }
+
+  async start() {
+    try {
+      this.who = await whoAmI(this.c);
+      if (this.who.member) { this.ui.member = this.who.member; this.ui.admin = this.who.admin; }
+    } catch (e) {
+      this.who = null;
+    }
+    const link = document.getElementById("org-link");
+    if (link) link.classList.toggle("hidden", !(this.who && this.who.admin));
+    this.idle();
+  }
+
+  finished() { return this.state && seasonFinished(this.state.year, Date.now()); }
+
+  show(...kids) {
+    if (!this.box) return;
+    this.box.textContent = "";
+    for (const k of kids) if (k) this.box.append(k);
+    this.box.classList.remove("hidden");
+  }
+
+  idle() {
+    if (!this.box || !this.state || this.state.mode === "pending") return;
+    this.token++;
+    const year = this.state.year;
+    const heading = el("h2", { text: `Ranking for ${year}` });
+    if (!this.who || !this.who.member) {
+      this.show(heading, el("p", { text: "Join in any open door to see the ranking." }));
+      return;
+    }
+    const note = this.finished()
+      ? "Every review of this season, ranked by average stars."
+      : "Only the beers you have reviewed are ranked until the season ends. From Jan 1 everyone's reviews are open to the group.";
+    this.show(heading, el("p", { text: note }),
+      el("button", { type: "button", id: "rank-btn", text: "Show ranking", onclick: () => this.load() }));
+  }
+
+  async load() {
+    const token = ++this.token;
+    const year = this.state.year;
+    const beers = this.state.beers || {};
+    const heading = el("h2", { text: `Ranking for ${year}` });
+    this.show(heading, el("p", { text: "Loading the ranking." }));
+    try {
+      requireOnline();
+      const uid = this.c.auth.currentUser && this.c.auth.currentUser.uid;
+      const dayCol = (d) => this.F.collection(this.db, "years", String(year), "days", String(d), "reviews");
+      let days;
+      if (this.finished()) {
+        days = Array.from({ length: DAYS }, (_, i) => i + 1);
+      } else {
+        // Only days whose beer this person may read and has reviewed.
+        const open = Object.keys(beers).map(Number);
+        const own = await Promise.all(open.map((d) => withTimeout(this.F.getDoc(this.F.doc(dayCol(d), uid)))));
+        days = open.filter((d, i) => own[i].exists());
+      }
+      const snaps = await Promise.all(days.map((d) => withTimeout(this.F.getDocs(dayCol(d)))));
+      if (token !== this.token) return;
+      const entries = days.map((d, i) => ({
+        day: d, beer: beers[d] || "",
+        stars: snaps[i].docs.map((x) => Number(x.data().stars)),
+      }));
+      this.render(year, entries);
+    } catch (e) {
+      if (token !== this.token) return;
+      this.show(heading,
+        el("p", { class: "err", role: "alert", text: e && e.code === "offline"
+          ? "You are offline, so the ranking cannot load. Connect and try again."
+          : "Could not load the ranking. Check your connection and try again." }),
+        el("button", { type: "button", text: "Try again", onclick: () => this.load() }));
+    }
+  }
+
+  render(year, entries) {
+    const rows = rankBeers(entries);
+    const heading = el("h2", { text: `Ranking for ${year}` });
+    if (!rows.length) {
+      this.show(heading, el("p", { text: this.finished()
+        ? "No reviews for this season."
+        : "Review a beer to see it ranked here." }));
+      return;
+    }
+    const items = rows.map((r) => el("li", null,
+      el("span", { class: "pos", text: r.rank === null ? "" : `${r.rank}.` }),
+      el("span", { class: "what" },
+        el("span", { text: r.beer || `Dec ${r.day}` }),
+        r.beer ? el("span", { class: "day", text: ` Dec ${r.day}` }) : null),
+      el("span", { class: "score", text: r.count
+        ? `${r.avg.toFixed(1)} from ${r.count} ${r.count === 1 ? "review" : "reviews"}`
+        : "No reviews" })));
+    this.show(heading,
+      el("p", { text: this.finished()
+        ? "Ranked by average stars. Beers with the same average and the same number of reviews share a place."
+        : "Only the beers you have reviewed. Ranked by average stars." }),
+      el("ol", { id: "rank-list" }, ...items),
+      el("button", { type: "button", text: "Refresh", onclick: () => this.load() }));
   }
 }
 

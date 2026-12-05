@@ -12,7 +12,7 @@ import { join as pjoin } from "node:path";
 import { devices } from "playwright";
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { doc, setDoc, getDocs, collection, setLogLevel } from "firebase/firestore";
-import { ROOT, PREVIEW_YEAR, buildPreview, serve, inviteHashFromScript, FIREBASE_HOSTS, chromium, webkit, assertNoForbiddenRequests } from "./helpers.mjs";
+import { ROOT, PREVIEW_YEAR, buildPreview, serve, inviteHashFromScript, rulesText, FIREBASE_HOSTS, chromium, webkit, assertNoForbiddenRequests } from "./helpers.mjs";
 
 afterEach(assertNoForbiddenRequests);
 
@@ -29,7 +29,10 @@ before(async () => {
   mkdirSync(SHOTS, { recursive: true });
   env = await initializeTestEnvironment({
     projectId: PROJECT,
-    firestore: { rules: readFileSync(pjoin(ROOT, "firestore.rules"), "utf8"), host: "127.0.0.1", port: 8085 },
+    // v2: last year is an open archive under the real rules; these tests are
+    // about "post yours first", so they load the rules with only the archive
+    // switched off (see rulesText in helpers.mjs and tests/js/e2e.v2.test.mjs).
+    firestore: { rules: rulesText({ archive: false }), host: "127.0.0.1", port: 8085 },
   });
   dir = buildPreview();
   ({ server, port } = await serve(dir));

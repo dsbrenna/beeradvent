@@ -32,18 +32,31 @@ const NEW_HASH = sha("a rotated passcode");
 const PAST_YEAR = new Date().getUTCFullYear() - 1;
 const Y = String(PAST_YEAR);
 
-let env;
-before(async () => { env = await initializeTestEnvironment({ projectId: "demo-rules-attack", firestore: { rules: RULES } }); });
-after(async () => { await env.cleanup(); });
+// v2: last year is a finished season (open archive for members) under the
+// real rules. Tests about "post yours first" use envPre: the same rules with
+// only seasonFinished() switched off, so last year behaves like a running
+// season year-round. The archive itself is attacked in rules.v2.test.mjs.
+const ARCHIVE_FN = "function seasonFinished(y) { return request.time >= timestamp.date(y + 1, 1, 1); }";
+const RULES_NO_ARCHIVE = RULES.replace(ARCHIVE_FN, "function seasonFinished(y) { return false; }");
+
+let env, envPre;
+before(async () => {
+  assert.notEqual(RULES_NO_ARCHIVE, RULES);
+  env = await initializeTestEnvironment({ projectId: "demo-rules-attack", firestore: { rules: RULES } });
+  envPre = await initializeTestEnvironment({ projectId: "demo-rules-attack-pre", firestore: { rules: RULES_NO_ARCHIVE } });
+});
+after(async () => { await env.cleanup(); await envPre.cleanup(); });
 beforeEach(async () => {
-  await env.clearFirestore();
-  await env.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(), "invites", HASH), { note: "test invite" });
-    await setDoc(doc(ctx.firestore(), "admins", "admin1"), { note: "test admin" });
-  });
+  for (const e of [env, envPre]) {
+    await e.clearFirestore();
+    await e.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "invites", HASH), { note: "test invite" });
+      await setDoc(doc(ctx.firestore(), "admins", "admin1"), { note: "test admin" });
+    });
+  }
 });
 
-const db = (uid) => env.authenticatedContext(uid).firestore();
+let db = (uid) => env.authenticatedContext(uid).firestore();
 const NAMES = { alice: "Tester A", bob: "Tester B", mallory: "Tester M", admin1: "Tester Admin" };
 const reviewRef = (d, uid, year = Y, day = "5") => doc(d, "years", year, "days", day, "reviews", uid);
 const reviewData = (uid, over = {}, year = PAST_YEAR, day = 5) => ({
@@ -160,7 +173,10 @@ test("HOLDS: length caps count UTF-16 units in the emulator, the same as the cli
 
 // ---------------- held ----------------
 
-test("HOLDS: no read of others before posting, by get, by every query shape, or by collection group", async () => {
+test("HOLDS: no read of others before posting, by get, by every query shape, or by collection group (running season; archive off)", async () => {
+  const saved = db;
+  db = (uid) => envPre.authenticatedContext(uid).firestore();
+  try {
   await join("alice");
   await join("bob");
   await post("alice");
@@ -177,10 +193,14 @@ test("HOLDS: no read of others before posting, by get, by every query shape, or 
   await assertFails(getDocs(query(collectionGroup(b, "reviews"), where("uid", "==", "bob"))));
   await assertFails(getDocs(collection(b, "years")));
   await assertFails(getDocs(collection(b, "years", Y, "days")));
-  // An admin is not exempt either.
+  // v2 CHANGED: before v2 an admin was not exempt. Now an admin may LIST
+  // reviews (for the backup), so the list succeeds; a single-document get is
+  // still refused until the admin posts.
   await join("admin1");
-  await assertFails(getDocs(collection(db("admin1"), "years", Y, "days", "5", "reviews")));
+  await assertSucceeds(getDocs(collection(db("admin1"), "years", Y, "days", "5", "reviews")));
+  await assertSucceeds(getDocs(collectionGroup(db("admin1"), "reviews")));
   await assertFails(getDoc(reviewRef(db("admin1"), "alice")));
+  } finally { db = saved; }
 });
 
 test("HOLDS: posting a review on a non-canonical path cannot unlock the canonical day", async () => {

@@ -56,6 +56,18 @@ export function inviteHashFromScript(passcode) {
   return execFileSync("python3", [join(ROOT, "scripts", "invite_hash.py")], { input: passcode + "\n" }).toString().trim();
 }
 
+// firestore.rules as text. archive: false switches off only seasonFinished()
+// (the v2 finished-season open read), so last year behaves like a running
+// season and "post yours first" can be tested on any day of the year.
+const ARCHIVE_FN = "function seasonFinished(y) { return request.time >= timestamp.date(y + 1, 1, 1); }";
+export function rulesText({ archive = true } = {}) {
+  const rules = readFileSync(join(ROOT, "firestore.rules"), "utf8");
+  if (archive) return rules;
+  const off = rules.replace(ARCHIVE_FN, "function seasonFinished(y) { return false; }");
+  if (off === rules) throw new Error("seasonFinished() not found in firestore.rules");
+  return off;
+}
+
 export const FIREBASE_HOSTS = /gstatic\.com|googleapis\.com|firebaseio|firebaseapp|identitytoolkit|securetoken|:9099|:8085/;
 
 // ---------- No test may ever reach a real Firebase project ----------
