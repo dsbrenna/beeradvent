@@ -106,7 +106,9 @@ here (another branch is changing it). The step to add, after "Send tomorrow's be
 **The `BEERS_URL` steps stand down for a Firestore year.** Before using
 `BEERS_URL`, `src/send_beer.py` and `src/publish.py` check with one
 unauthenticated REST read whether `seasons/{year}` exists (project from
-`FIREBASE_PROJECT`, else the public `site/firebase-config.js`). If it does,
+`FIREBASE_PROJECT`; else, only inside GitHub Actions, the public
+`site/firebase-config.js`; a local run without `FIREBASE_PROJECT` makes no
+check and behaves as before v2). If it does,
 `send_beer.py` sends nothing and `publish.py` writes a valid `revealed.json` with
 no beers (`"source": "firestore"`); `BEERS_URL` is then not needed. If the check
 cannot be completed: with `BEERS_URL` set they work as before (so a running

@@ -37,7 +37,7 @@ Walking skeleton: one daily job reads the list, sends the beer for two days ahea
 ## Parked (needs owner decision)
 
 - v2: `ADMIN_READS_RUNNING_SEASON` (provisional false: admins see running-season reviews only after posting, like everyone; backups during the season leave those days out and say so). True would give complete December backups and let admins read reviews before posting.
-- v2 + schedule-fix: when `schedule-fix` lands, `src/daily.py` `announce()` should call `send_beer.stand_down(year)` before loading `BEERS_URL` (one line); the trial merge of both branches is clean.
+- v2 + schedule-fix (trial merge 2026-12-04: only README.md conflicts textually): when they meet, (1) `src/daily.py` `announce()` should return early when `send_beer.stand_down(year)`, before loading `BEERS_URL`; (2) `tests/test_daily.py` must `import netblock` and stub `publish.firestore_status`/`send_beer.firestore_status` like `tests/test_publish.py` (else 61 of its tests error under the block); (3) `src/state.py` has a literal year in a docstring example, which `tests/test_no_hardcoded_years.py` flags.
 
 - v2: which order the organizer page offers first ("Shuffle for me" is the provisional default).
 - v2: archive cutoff (provisional: Jan 1, 00:00 UTC) and season rollover (provisional: Nov 1 Central).

@@ -62,12 +62,16 @@ class SeasonStatusTests(unittest.TestCase):
     def test_project_comes_from_env_then_the_public_config(self):
         with mock.patch.dict(os.environ, {"FIREBASE_PROJECT": "demo-from-env"}):
             self.assertEqual(firestore_beer.configured_project(), "demo-from-env")
-        with mock.patch.dict(os.environ, {"FIREBASE_PROJECT": ""}):
+        with mock.patch.dict(os.environ, {"FIREBASE_PROJECT": "", "GITHUB_ACTIONS": "true"}):
             self.assertEqual(firestore_beer.configured_project(), "beeradvent-885ad")  # site/firebase-config.js (public)
+        # Outside GitHub Actions, without FIREBASE_PROJECT: no project, no check, no network.
+        with mock.patch.dict(os.environ, {"FIREBASE_PROJECT": "", "GITHUB_ACTIONS": ""}):
+            self.assertIsNone(firestore_beer.configured_project())
+            self.assertEqual(firestore_beer.season_status(YEAR), "off")
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
             f.write('export const firebaseConfig = { projectId: "PASTE_PROJECT_ID" };\n')
         self.addCleanup(os.unlink, f.name)
-        with mock.patch.dict(os.environ, {"FIREBASE_PROJECT": ""}), mock.patch.object(firestore_beer, "CONFIG_JS", f.name):
+        with mock.patch.dict(os.environ, {"FIREBASE_PROJECT": "", "GITHUB_ACTIONS": "true"}), mock.patch.object(firestore_beer, "CONFIG_JS", f.name):
             self.assertIsNone(firestore_beer.configured_project())
             self.assertEqual(firestore_beer.season_status(YEAR), "off")
 

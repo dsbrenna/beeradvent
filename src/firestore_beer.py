@@ -83,11 +83,15 @@ def get_json(url, opener=None):
 
 
 def configured_project():
-    """The Firebase project to check: FIREBASE_PROJECT, else the projectId in
-    site/firebase-config.js (public by design), else None (placeholder config)."""
+    """The Firebase project to check: FIREBASE_PROJECT; else, only inside GitHub
+    Actions (GITHUB_ACTIONS=true), the projectId in site/firebase-config.js
+    (public by design); else None, which means "off" (no check, behave as before
+    v2). So a local run or a test never reaches the real project by accident."""
     env = os.environ.get("FIREBASE_PROJECT", "").strip()
     if env:
         return env
+    if os.environ.get("GITHUB_ACTIONS", "").strip().lower() != "true":
+        return None
     try:
         with open(CONFIG_JS, encoding="utf-8") as f:
             m = re.search(r'projectId:\s*"([^"]+)"', f.read())
