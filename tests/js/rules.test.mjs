@@ -100,6 +100,7 @@ test("rules settings mirror REVIEWS_CONFIG in site/reviews.js", () => {
     ["COMMENT_REQUIRED", "commentRequired"],
     ["NAME_MAX_CHARS", "nameMaxChars"],
     ["REVIEWS_OPEN_AT_REVEAL", "reviewsOpenAtReveal"],
+    ["ADMIN_READS_RUNNING_SEASON", "adminReadsRunningSeason"],
     ["LEAD_DAYS", "leadDays"],
   ];
   for (const [jsKey, fn] of pairs) {

@@ -28,6 +28,9 @@ service cloud.firestore {
     // before its day). false: on the beer's own day (midnight Central, 06:00 UTC).
     function reviewsOpenAtReveal() { return true; } // REVIEWS_OPEN_AT_REVEAL (awaiting owner)
     function leadDays() { return 2; }               // LEAD_DAYS, also in src/send_beer.py and site/season.js
+    // Admins may list running-season reviews without posting (for a complete
+    // backup). false keeps the owner's rule "hidden until you post" for admins too.
+    function adminReadsRunningSeason() { return false; } // ADMIN_READS_RUNNING_SEASON (awaiting owner)
     function beerNameMaxChars() { return 100; }     // BEER_NAME_MAX_CHARS in site/season.js
 
     // ---- Season clock. All reveal and archive checks use the real request.time. ----
@@ -37,9 +40,11 @@ service cloud.firestore {
       return timestamp.date(y, 12, d) - duration.value(leadDays(), 'd') + duration.value(23, 'h');
     }
     function isRevealed(y, d) { return request.time >= revealAt(y, d); }
-    // A season is finished (archive) from 00:00 UTC on Jan 1 of the next year.
-    // Then every member may read all of its reviews, and admins may load or fix
-    // its list. ARCHIVE_CUTOFF; mirrored by seasonFinished() in site/season.js.
+    // A season is finished (archive) from 00:00 UTC on Jan 1 of the next year
+    // (6:00 pm Central on Dec 31). Then every member may read all of its reviews,
+    // and admins may load or fix its list. Mirrored by seasonFinished() in
+    // site/season.js; tests/js/rules.v2.test.mjs pins this exact text and probes
+    // it in the rules engine every day of the year.
     function seasonFinished(y) { return request.time >= timestamp.date(y + 1, 1, 1); }
     // Doors of year Y have started opening (door 1 revealed) and the season is not finished.
     function seasonRunning(y) { return isRevealed(y, 1) && !seasonFinished(y); }
@@ -139,7 +144,8 @@ service cloud.firestore {
         && (request.auth.uid == uid || postedHere() || seasonFinished(int(year)));
       // The page runs an unfiltered query on this one collection. The rule
       // depends only on path variables, so it is provable for that query.
-      allow list: if isMember() && validPath() && (postedHere() || seasonFinished(int(year)));
+      allow list: if (isMember() && validPath() && (postedHere() || seasonFinished(int(year))))
+        || (isAdmin() && validPath() && (adminReadsRunningSeason() || seasonFinished(int(year))));
 
       allow create: if isMember()
         && validPath()
@@ -166,12 +172,12 @@ service cloud.firestore {
       allow delete: if adminCanDelete() && isAdmin();
     }
 
-    // Backup: admins may list every review in every year, by a collection-group
-    // query or a per-day query. This is the only admin read exemption. It means
-    // an admin can technically read a current-season review before posting
-    // their own (the page does not do it outside the backup).
+    // Backup: with ADMIN_READS_RUNNING_SEASON true, admins may list every review
+    // by a collection-group query. With it false (provisional), admins list
+    // reviews per day: finished seasons always (see the list rule above), the
+    // running season only for days they have posted, like any member.
     match /{path=**}/reviews/{rid} {
-      allow list: if isAdmin();
+      allow list: if adminReadsRunningSeason() && isAdmin();
     }
 
     // ---- Beer lists. ----
@@ -217,8 +223,11 @@ service cloud.firestore {
           && request.resource.data.year == int(year)
           && request.resource.data.day == int(day)
           && validText(request.resource.data.name, beerNameMaxChars());
+        // Delete only while the season is not running (before door 1, or
+        // finished): deleting an unrevealed beer mid-season would leave an
+        // empty door. Replacing it blind (above) stays allowed.
         allow delete: if isAdmin() && canonicalYear(year) && canonicalDay(day)
-          && (!isRevealed(int(year), int(day)) || seasonFinished(int(year)));
+          && !seasonRunning(int(year));
       }
     }
   }

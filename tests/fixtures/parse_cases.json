@@ -1,0 +1,208 @@
+{
+ "about": "List parsing cases shared by tests/test_parse_parity.py and tests/js/season.test.mjs. Both parsers must give exactly these results.",
+ "cases": [
+  {
+   "name": "plain one per line",
+   "input": "Invented Ale\nInvented Stout\n",
+   "beers": [
+    "Invented Ale",
+    "Invented Stout"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "blank lines and comments",
+   "input": "A\n\n# comment\nB\n   \n  # indented comment\nC",
+   "beers": [
+    "A",
+    "B",
+    "C"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "header words are skipped until the first beer (as before)",
+   "input": "beers\nbeer\nName\n",
+   "beers": [],
+   "unterminated": []
+  },
+  {
+   "name": "csv first column",
+   "input": "Name,Style\nInvented Ale,IPA\n\"Quoted, With Comma\",Stout\n\"Has \"\"quotes\"\"\",x\n",
+   "beers": [
+    "Invented Ale",
+    "Quoted, With Comma",
+    "Has \"quotes\""
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "text after a closing quote is kept up to the comma",
+   "input": "\"ab\"cd,ef\n",
+   "beers": [
+    "abcd"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "quote not at the start is literal",
+   "input": "a\"b,c\n",
+   "beers": [
+    "a\"b"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "tabs and spaces trimmed",
+   "input": "\tA\t\n  B  \nC\tD\n",
+   "beers": [
+    "A",
+    "B",
+    "C\tD"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "CRLF",
+   "input": "A\r\nB\r\n",
+   "beers": [
+    "A",
+    "B"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "lone CR line ends",
+   "input": "A\rB\rC",
+   "beers": [
+    "A",
+    "B",
+    "C"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "leading BOM",
+   "input": "\ufeffA\nB",
+   "beers": [
+    "A",
+    "B"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "BOM at the start of a later line is trimmed",
+   "input": "A\n\ufeffB\n",
+   "beers": [
+    "A",
+    "B"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "quoted field across lines is not joined",
+   "input": "\"Multi\nLine Ale\",x\nB\n",
+   "beers": [
+    "Multi",
+    "Line Ale\"",
+    "B"
+   ],
+   "unterminated": [
+    1
+   ]
+  },
+  {
+   "name": "unterminated quote",
+   "input": "\"abc\nB\n",
+   "beers": [
+    "abc",
+    "B"
+   ],
+   "unterminated": [
+    1
+   ]
+  },
+  {
+   "name": "NUL inside a line is kept (the name check refuses it)",
+   "input": "A\u0000B\n",
+   "beers": [
+    "A\u0000B"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "trailing U+001F trimmed",
+   "input": "A\u001f\nB\n",
+   "beers": [
+    "A",
+    "B"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "trailing U+0085 trimmed, not a line end",
+   "input": "A\u0085\nB\n",
+   "beers": [
+    "A",
+    "B"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "U+2028 trimmed at the ends, not a line end",
+   "input": "\u2028A\u2028B\u2028\n",
+   "beers": [
+    "A\u2028B"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "no-break space trimmed",
+   "input": "\u00a0A\u00a0\n",
+   "beers": [
+    "A"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "duplicates kept",
+   "input": "A\nA\nA\n",
+   "beers": [
+    "A",
+    "A",
+    "A"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "hash in quotes is still a comment after unquoting",
+   "input": "\"#not a beer\",x\nB\n",
+   "beers": [
+    "B"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "only blank and comment lines",
+   "input": "   \n#only\n\n",
+   "beers": [],
+   "unterminated": []
+  },
+  {
+   "name": "empty first field skipped",
+   "input": ",empty first\nB\n",
+   "beers": [
+    "B"
+   ],
+   "unterminated": []
+  },
+  {
+   "name": "emoji and accents kept",
+   "input": "Brasserie \u00e9t\u00e9 \ud83c\udf7a\n",
+   "beers": [
+    "Brasserie \u00e9t\u00e9 \ud83c\udf7a"
+   ],
+   "unterminated": []
+  }
+ ]
+}

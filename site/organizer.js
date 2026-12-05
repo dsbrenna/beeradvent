@@ -2,19 +2,34 @@
 // download a backup. Only admins (admins/{uid}) can use it; the rules enforce
 // that, this page only avoids showing a form that would be refused.
 //
-// The surprise rule: after saving, this page never shows the saved order. It
-// clears the text box and shows only counts and revealed / not revealed per
-// day, with no names at all. Beers cannot be read back before their reveal
-// anyway (not even by admins), so there is nothing to show by mistake.
+// The surprise rule: after saving, this page does not show the saved order. It
+// shows only counts and revealed / not revealed per day, with no names. The
+// server never lets anyone read a beer before its reveal, admins included.
+// The organizer's own browser necessarily sends the list, and the Firestore
+// SDK keeps what it wrote in memory, so after a save or a fix the page
+// terminates its Firestore instance, clears any local persistence and reloads,
+// carrying only the success message (no names) across in sessionStorage.
 
 import { connect, el, withTimeout, requireOnline, whoAmI } from "./fb.js";
 import {
   DAYS, revealAt, revealDateLabel, seasonFinished, seasonRunning, checkList, shuffled, validBeerName,
   BEER_NAME_MAX_CHARS,
 } from "./season.js";
-import { collectBackup, backupSummary } from "./backup.js";
+import { collectBackup, backupSummary, LEFT_OUT_REASON } from "./backup.js";
 
 const main = document.getElementById("org-main");
+const MESSAGE_KEY = "beeradvent:org-message";
+
+// The message left by purgeAndReload: { year, text } or null. Read once.
+function takeMessage() {
+  try {
+    const raw = sessionStorage.getItem(MESSAGE_KEY);
+    sessionStorage.removeItem(MESSAGE_KEY);
+    const m = raw && JSON.parse(raw);
+    if (m && /^20[0-9][0-9]$/.test(String(m.year)) && typeof m.text === "string") return m;
+  } catch (e) { /* storage off */ }
+  return null;
+}
 
 function show(...kids) {
   main.textContent = "";
@@ -53,6 +68,18 @@ class Organizer {
     Object.assign(this, { c, who, F: c.F, db: c.db });
     this.year = defaultYear(Date.now());
     this.exists = false;
+    this.message = takeMessage();
+    if (this.message) this.year = Number(this.message.year);
+  }
+
+  // After a save or a fix: drop everything the SDK holds about what was
+  // written, then reload. Only the message text (year and day numbers, never a
+  // name) survives, in sessionStorage.
+  async purgeAndReload(text, year) {
+    try { sessionStorage.setItem(MESSAGE_KEY, JSON.stringify({ year, text })); } catch (e) { /* message lost; data is saved */ }
+    try { await this.F.terminate(this.db); } catch (e) { /* already gone */ }
+    try { await this.F.clearIndexedDbPersistence(this.db); } catch (e) { /* memory cache only */ }
+    window.location.reload();
   }
 
   seasonRef(y = this.year) { return this.F.doc(this.db, "seasons", String(y)); }
@@ -75,7 +102,7 @@ class Organizer {
         el("h2", { text: "Backup" }),
         para("Downloads a file with every revealed beer of every year, every review and every member's display name. Beers that are not revealed yet are never in it.", "muted"),
         backupBtn, backupMsg));
-    this.refresh();
+    this.refresh(this.message ? this.message.text : undefined);
   }
 
   pickYear() {
@@ -141,7 +168,7 @@ class Organizer {
     box.append(el("h2", { text: this.exists ? "Replace the list" : "Load the list" }));
     if (seasonRunning(year, now)) {
       box.append(para(`Doors for ${year} have started opening, so the whole list can no longer be loaded or replaced.`
-        + (this.exists ? " To fix a beer that is not revealed yet, use Fix one beer below." : " This season uses the list from the daily job. You can load it here once the season is finished (from Jan 1)."), "muted"));
+        + (this.exists ? " To fix a beer that is not revealed yet, use Fix one beer below." : " This season uses the list from the daily job. You can load it here once the season is finished (from Dec 31 at 6:00 pm Central)."), "muted"));
       return;
     }
     const err = el("p", { class: "err", role: "alert", id: "org-load-err" });
@@ -153,8 +180,9 @@ class Organizer {
       el("label", { for: "org-list", text: "Paste the 24 beers, one per line. Blank lines and lines starting with # are ignored." }),
       text,
       el("fieldset", null, el("legend", { text: "Order" }),
-        el("div", { class: "opt" }, shuf, el("label", { for: "org-shuffle", text: "Shuffle for me (nobody sees the order, you included)" })),
+        el("div", { class: "opt" }, shuf, el("label", { for: "org-shuffle", text: "Shuffle for me (this page does not show the order)" })),
         el("div", { class: "opt" }, keep, el("label", { for: "org-keep", text: "Keep this order (line 1 is Dec 1)" }))),
+      el("p", { class: "muted", text: "Your browser sends the list to the server when you save. The page then reloads and does not show it again, but anything else on your screen or clipboard is up to you." }),
       el("div", { class: "row" }, save), err);
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
@@ -163,7 +191,7 @@ class Organizer {
       if (checked.error) { err.textContent = checked.error; return; }
       const order = shuf.checked ? "shuffled" : "in the order pasted";
       const replacing = this.exists ? ` This replaces the list already saved for ${year}.` : "";
-      if (!window.confirm(`Save these 24 beers for ${year}, ${order}?${replacing} After saving, this page will not show the list again.`)) return;
+      if (!window.confirm(`Save these 24 beers for ${year}, ${order}?${replacing} After saving, this page does not show the list again.`)) return;
       const list = shuf.checked ? shuffled(checked.beers) : checked.beers;
       save.disabled = true; save.textContent = "Saving";
       try {
@@ -173,7 +201,7 @@ class Organizer {
         list.forEach((name, i) => batch.set(this.beerRef(i + 1, year), { year, day: i + 1, name }));
         await withTimeout(batch.commit());
         text.value = "";
-        this.refresh(`24 beers saved for ${year}.`);
+        await this.purgeAndReload(`24 beers saved for ${year}.`, year);
       } catch (e) {
         save.disabled = false; save.textContent = "Save 24 beers";
         err.textContent = errorText(e, "The list was not saved.");
@@ -216,7 +244,7 @@ class Organizer {
         batch.update(this.seasonRef(year), { year, days: DAYS, updated: this.F.serverTimestamp() });
         await withTimeout(batch.commit());
         name.value = "";
-        this.refresh(`Dec ${d} replaced. It stays hidden until it is revealed.`);
+        await this.purgeAndReload(`Dec ${d} replaced. It stays hidden until it is revealed.`, year);
       } catch (e) {
         btn.disabled = false;
         err.textContent = errorText(e, "The beer was not replaced.");
@@ -240,7 +268,11 @@ class Organizer {
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 10000);
       const s = backupSummary(data);
       const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
-      msg.textContent = `Backup downloaded: ${n(s.beers, "revealed beer", "revealed beers")} in ${n(s.years, "year", "years")}, ${n(s.reviews, "review", "reviews")}, ${n(s.members, "member", "members")}.`;
+      let text = `Backup downloaded: ${n(s.beers, "revealed beer", "revealed beers")} in ${n(s.years, "year", "years")}, ${n(s.reviews, "review", "reviews")}, ${n(s.members, "member", "members")}.`;
+      for (const x of s.leftOut) {
+        text += ` Not included: reviews of ${x.year} for ${x.days.map((d) => "Dec " + d).join(", ")}, because ${LEFT_OUT_REASON}. Take another backup after the season ends.`;
+      }
+      msg.textContent = text;
     } catch (e) {
       msg.textContent = errorText(e, "No backup was downloaded.");
     } finally {

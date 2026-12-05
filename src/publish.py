@@ -19,6 +19,7 @@ from send_beer import (
     DAYS,
     BeerError,
     beer_for_day,
+    firestore_status,
     load_beers,
     parse_date,
     require_env,
@@ -59,6 +60,12 @@ def build_payload(beers, target, seed, now=None):
     return {"year": target.year, "updated": updated, "days": days}
 
 
+def empty_payload(target, source, now=None):
+    """A valid revealed.json with no beers (the page reads `days` as empty)."""
+    updated = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+    return {"year": target.year, "updated": updated, "days": [], "source": source}
+
+
 def write_revealed(out_dir, payload):
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, FILENAME)
@@ -80,6 +87,20 @@ def run(argv=None):
     # Beers are revealed LEAD_DAYS ahead, so reveal as if it were already that day.
     target = publish_target(run_date)
     count = revealed_count(target)
+    # A year with a Firestore list is shown by the page from Firestore. Then
+    # revealed.json carries no names for it, and BEERS_URL is not needed (a
+    # stale list there must never put the wrong names on the site).
+    status = firestore_status(target.year)
+    if status == "firestore" or (status == "unknown" and not os.environ.get("BEERS_URL", "").strip()):
+        why = "has a Firestore list" if status == "firestore" else "could not be checked and BEERS_URL is not set"
+        payload = empty_payload(target, "firestore" if status == "firestore" else "unknown")
+        path = write_revealed(args.out, payload)
+        print(f"{run_date.isoformat()}: {target.year} {why}; wrote {path} with no beers")
+        return 0
+    if status == "unknown":
+        # Publishing from BEERS_URL can never reveal an unrevealed beer (only
+        # reached days are written), and keeps a running BEERS_URL season up.
+        print(f"Warning: could not check Firestore for a {target.year} list; publishing from BEERS_URL", file=sys.stderr)
     # Validate the list (exactly 24) even when nothing is revealed, so a broken
     # list fails loudly in November instead of on Dec 1.
     beers = load_beers(require_env("BEERS_URL"))

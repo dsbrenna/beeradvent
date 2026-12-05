@@ -15,7 +15,7 @@
 // Firebase request is made.
 
 import {
-  DAYS, revealAt, revealDateLabel, seasonFinished, seasonYear, centralDay, openDays,
+  DAYS, revealAt, revealDateLabel, seasonFinished, seasonRunning, seasonYear, centralDay, openDays,
 } from "./season.js";
 
 const RETRY_MS = 60000;
@@ -56,6 +56,24 @@ let notice = "";
 let fb = null;          // Firebase connection, when configured
 let listToken = null;   // seasons/{year}.updated in ms, for cache validation
 let fsFailed = false;   // the last Firestore check failed (retry it)
+// revealed.json names are shown only once it is known that this year has no
+// Firestore list: Firebase is off (placeholder config), Firestore said so now,
+// or Firestore said so earlier while the season was running and it still is
+// (the rules forbid creating a list for a running season). Never on a guess,
+// so a stale BEERS_URL list can never put names on a Firestore year.
+let jsonOk = false;
+let jsonData = null;
+const NOLIST_PREFIX = "beeradvent:nolist:";
+function rememberNoList(year) {
+  if (!seasonRunning(year, Date.now())) return;
+  try { localStorage.setItem(NOLIST_PREFIX + year, String(Date.now())); } catch (e) { /* ignore */ }
+}
+function knownNoList(year) {
+  try {
+    const t = Number(localStorage.getItem(NOLIST_PREFIX + year));
+    return t > 0 && seasonRunning(year, t) && seasonRunning(year, Date.now());
+  } catch (e) { return false; }
+}
 
 // ---------- cache (revealed names only; never anything unrevealed) ----------
 
@@ -240,28 +258,31 @@ function loadJson() {
   if (jsonInFlight) return jsonInFlight;
   jsonInFlight = fetch("revealed.json?t=" + Date.now(), { cache: "no-store" })
     .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-    .then((data) => {
-      if (mode === "firestore" || mode === "none") return;
-      const days = data && Array.isArray(data.days) ? data.days : [];
-      const map = {};
-      days.forEach((d) => { if (d && typeof d.beer === "string") map[Number(d.day)] = d.beer; });
-      // Before v2 the page always took the year from revealed.json. It still
-      // does when the file has beers; an empty file (after Dec 31) keeps the
-      // season year so January shows the season that just ended.
-      const fileYear = data && /^[0-9]{4}$/.test(String(data.year)) ? Number(data.year) : viewYear;
-      setBeers(map, Object.keys(map).length ? fileYear : viewYear);
-      mode = "json";
-      loaded = true;
-      failed = false;
-      render();
-    })
+    .then((data) => { jsonData = data; applyJson(); })
     .catch(() => {
-      if (mode === "firestore" || mode === "none") return;
+      if (!jsonOk || mode === "firestore" || mode === "none") return;
       failed = true;
       render();
     })
     .finally(() => { jsonInFlight = null; });
   return jsonInFlight;
+}
+
+function applyJson() {
+  const data = jsonData;
+  if (!jsonOk || !data || mode === "firestore" || mode === "none") return;
+  const days = data && Array.isArray(data.days) ? data.days : [];
+  const map = {};
+  days.forEach((d) => { if (d && typeof d.beer === "string") map[Number(d.day)] = d.beer; });
+  // Before v2 the page always took the year from revealed.json. It still
+  // does when the file has beers; an empty file (after Dec 31) keeps the
+  // season year so January shows the season that just ended.
+  const fileYear = data && /^[0-9]{4}$/.test(String(data.year)) ? Number(data.year) : viewYear;
+  setBeers(map, Object.keys(map).length ? fileYear : viewYear);
+  mode = "json";
+  loaded = true;
+  failed = false;
+  render();
 }
 
 // ---------- source 1: Firestore ----------
@@ -274,11 +295,14 @@ async function loadFirestore() {
     const season = await withTimeout(F.getDoc(F.doc(db, "seasons", String(viewYear))));
     if (!season.exists()) {
       fsFailed = false;
+      jsonOk = true;
+      rememberNoList(viewYear);
       dropCache(viewYear);
       if (mode === "firestore") { setBeers({}, viewYear); }
       notice = "";
       if (isCurrent) {
-        if (mode !== "json") { mode = "pending"; loadJson(); }
+        if (mode !== "json") mode = "pending";
+        if (jsonData) applyJson(); else loadJson();
       } else {
         mode = "none"; loaded = true; failed = false; render();
       }
@@ -325,7 +349,7 @@ async function loadFirestore() {
       // say that Firestore doors may be missing; retried every minute.
       fsFailed = true;
       notice = "Could not reach the server. Some doors may be missing; the page will try again.";
-      if (mode !== "json") { mode = "pending"; loadJson(); } else render();
+      showJsonOrNothing();
     } else {
       failed = true;
       notice = `Could not load ${viewYear}. Check your connection and try again.`;
@@ -338,6 +362,20 @@ function withTimeout(p) {
   let t;
   return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(Object.assign(new Error("timeout"), { code: "timeout" })), CALENDAR_TIMEOUT_MS); })])
     .finally(() => clearTimeout(t));
+}
+
+// Firestore could not say whether this year has a list: show revealed.json only
+// if it is already known that the year has none, else an empty calendar.
+function showJsonOrNothing() {
+  if (jsonOk) {
+    if (mode !== "json") mode = "pending";
+    if (jsonData) applyJson(); else loadJson();
+    return;
+  }
+  mode = "json";
+  setBeers({}, viewYear);
+  loaded = true;
+  render();
 }
 
 // ---------- year picker ----------
@@ -375,7 +413,7 @@ let lastFetch = 0;
 function refresh() {
   lastFetch = Date.now();
   if (fb && (mode === "firestore" || fsFailed)) return loadFirestore();
-  if (mode === "json" || (mode === "pending" && isCurrent)) return loadJson();
+  if (jsonOk && (mode === "json" || (mode === "pending" && isCurrent))) return loadJson();
   return null;
 }
 
@@ -388,17 +426,25 @@ async function start() {
     loaded = true;
     render();
   } else if (isCurrent) {
-    loadJson();
+    jsonOk = knownNoList(viewYear);
+    loadJson(); // fetched now, shown only once jsonOk
   }
   lastFetch = Date.now();
   let c = null;
   try { c = await (await import("./fb.js")).connect(); } catch (e) { c = null; }
-  if (!c || c.error) {
+  if (!c) {
+    // Firebase off (placeholder config): revealed.json is the only source, as before v2.
     fb = null;
+    jsonOk = true;
     if (!isCurrent && !cache) { mode = "none"; loaded = true; render(); }
-    else if (cache && c && c.error) { notice = "Could not reach the server, so this shows the doors saved on this phone. Reload the page to try again."; render(); }
-    else if (!cache && c && c.error && isCurrent) { notice = "Could not reach the server. Some doors may be missing until you reload the page."; render(); }
-    else if (cache && !c && isCurrent) { mode = "pending"; loadJson(); }
+    else if (isCurrent) { mode = "pending"; if (jsonData) applyJson(); else loadJson(); }
+    return;
+  }
+  if (c.error) {
+    fb = null;
+    if (cache) { notice = "Could not reach the server, so this shows the doors saved on this phone. Reload the page to try again."; render(); }
+    else if (isCurrent) { notice = "Could not reach the server. Some doors may be missing until you reload the page."; showJsonOrNothing(); }
+    else { mode = "none"; loaded = true; render(); }
     return;
   }
   fb = c;

@@ -17,18 +17,27 @@ Do this in October or early November. The first beer is revealed on Nov 29 at
    Check it.
 3. Paste the 24 beers, one per line. Blank lines and lines starting with `#`
    are ignored; exactly 24 are needed. A CSV works too (first column).
-4. Pick "Shuffle for me" (nobody sees the order, you included) or "Keep this
-   order" (line 1 is Dec 1).
+4. Pick "Shuffle for me" (this page does not show the order) or "Keep this
+   order" (line 1 is Dec 1). Your browser sends the list when you save; the
+   page then reloads and does not show it again. What else is on your screen
+   or clipboard is up to you.
 5. Tap "Save 24 beers" and confirm. The box empties and the page says
    "24 beers saved for YEAR." with every day "not revealed". The page never
    shows the list again.
 6. Typo after the doors started opening? Use "Fix one beer": pick the day,
    type the new name, "Replace this beer". Only days not yet revealed can be
    fixed; revealed beers are locked until the season ends.
-7. Push alerts: for a year with a Firestore list, the daily job needs the
+7. **`BEERS_URL` in a Firestore year: remove it.** GitHub, Settings, Secrets
+   and variables, Actions: delete `BEERS_URL` (or leave it empty) once the
+   year's list is saved in Firestore. The daily job then cannot announce or
+   publish anything from an old list, even if it cannot reach Firestore for
+   its check. (With the secret still set it stands down whenever the check
+   succeeds, and falls back to the old list only when the check fails.) Keep
+   your own copy of old lists elsewhere.
+8. Push alerts: for a year with a Firestore list, the daily job needs the
    Firestore step in `.github/workflows/daily.yml` (see README, "Push for
    Firestore years"). Until that is merged, Firestore years get no push.
-8. Make sure the daily workflow is still enabled (see "What to check each November").
+9. Make sure the daily workflow is still enabled (see "What to check each November").
 
 The page shows the new season from Nov 1 (Central time) with a countdown.
 
@@ -41,7 +50,10 @@ The page shows the new season from Nov 1 (Central time) with a countdown.
    example `note`, string, their name). Save. They reload the site.
 
 Admins can: load lists, fix unrevealed beers, delete any review, download
-backups, and list every review and member (for the backup). They cannot read
+backups, list every member (display names, and each member's invite hash), and
+list the reviews of finished seasons. With `ADMIN_READS_RUNNING_SEASON` false
+(the provisional setting, awaiting the owner) they read the running season's
+reviews like everyone else: only for days they have reviewed. They cannot read
 an unrevealed beer.
 
 ## Remove a person
@@ -93,6 +105,10 @@ emulator; untested against the real project):
    the Firebase project: `gcloud auth login`.
 2. Dry run, prints counts only: `python3 scripts/restore_backup.py BACKUP.json --project beeradvent-885ad --dry-run`
 3. Restore: `FIRESTORE_TOKEN="$(gcloud auth print-access-token)" python3 scripts/restore_backup.py BACKUP.json --project beeradvent-885ad --real`
+   Add `--admins` only if you also want the admins listed in the file back; it
+   prints their uids and asks you to type yes. The script checks every document
+   against the same limits as the rules first and refuses the whole file, with
+   a list of problems, if anything is off; nothing is written in that case.
    It overwrites documents with the same id and never deletes anything. The
    token is your own short-lived login, not a service account key; nothing is
    saved. If Google answers that a quota project is needed, run

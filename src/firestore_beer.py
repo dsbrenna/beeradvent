@@ -21,6 +21,7 @@ the Firestore emulator, e.g. http://127.0.0.1:8085).
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -30,6 +31,7 @@ from datetime import date, datetime, timedelta, timezone
 from send_beer import DAYS, LEAD_DAYS, BeerError, announcement, deliver, require_env
 
 DEFAULT_BASE = "https://firestore.googleapis.com"
+CONFIG_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "firebase-config.js")
 TIMEOUT = 20
 REVEAL_HOUR_UTC = 23  # same as revealAt() in site/season.js and firestore.rules
 
@@ -78,6 +80,37 @@ def get_json(url, opener=None):
         raise BeerError(f"Firestore returned HTTP {e.code}") from e
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         raise BeerError(f"Could not read from Firestore: {e}") from e
+
+
+def configured_project():
+    """The Firebase project to check: FIREBASE_PROJECT, else the projectId in
+    site/firebase-config.js (public by design), else None (placeholder config)."""
+    env = os.environ.get("FIREBASE_PROJECT", "").strip()
+    if env:
+        return env
+    try:
+        with open(CONFIG_JS, encoding="utf-8") as f:
+            m = re.search(r'projectId:\s*"([^"]+)"', f.read())
+    except OSError:
+        return None
+    if not m or "PASTE_" in m.group(1):
+        return None
+    return m.group(1)
+
+
+def season_status(year, project=None, base=None, opener=None):
+    """Does `year` have a Firestore list (seasons/{year})? One unauthenticated
+    REST read. Returns "firestore" (yes), "none" (no), "unknown" (the check
+    could not be completed) or "off" (no Firebase project configured)."""
+    project = project or configured_project()
+    if not project:
+        return "off"
+    base = base or os.environ.get("FIRESTORE_BASE", "").strip() or DEFAULT_BASE
+    try:
+        doc = get_json(season_url(base, project, year), opener)
+    except BeerError:
+        return "unknown"
+    return "none" if doc is None else "firestore"
 
 
 def fetch_revealed_beer(project, year, day, base=DEFAULT_BASE, opener=None):

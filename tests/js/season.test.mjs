@@ -5,11 +5,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers.mjs";
 import {
   DAYS, revealAt, revealDateLabel, seasonFinished, seasonYear, centralDay, openDays, seasonRunning,
-  parseList, checkList, validBeerName, shuffled, rankBeers,
+  parseList, unterminatedQuoteLines, checkList, validBeerName, shuffled, rankBeers,
 } from "../../site/season.js";
 
 const Y = 2031; // fixture year
@@ -58,27 +59,23 @@ test("centralDay: Nov 30 is 0, Dec 1 is 1, in Central time", () => {
   assert.equal(centralDay(Y, at(`${Y}-12-25T12:00:00Z`)), 25);
 });
 
-// Parsing must match src/send_beer.py on the same input: read_source decodes
-// with utf-8-sig (drops a BOM), then parse_beers.
-function pythonParse(text) {
-  const out = execFileSync("python3", ["-c",
-    "import sys, json; sys.path.insert(0, sys.argv[1]); import send_beer; print(json.dumps(send_beer.parse_beers(sys.stdin.buffer.read().decode(\"utf-8-sig\"))))",
-    join(ROOT, "src")], { input: text });
-  return JSON.parse(out.toString());
-}
+// Parsing: the page and src/send_beer.py must both give exactly the results in
+// tests/fixtures/parse_cases.json (tests/test_parse_parity.py checks Python).
+const CASES = JSON.parse(readFileSync(join(ROOT, "tests", "fixtures", "parse_cases.json"), "utf8")).cases;
 
-test("parseList matches send_beer.parse_beers on plain, CSV, comments, header, quotes and blank lines", () => {
-  const cases = [
-    "A\nB\n\n# comment\nC\n",
-    "beer\nA\nB\n",
-    "Name,Style\nInvented Ale,IPA\n\"Quoted, With Comma\",Stout\n\"Has \"\"quotes\"\"\",x\n",
-    "  padded  \r\n\r\n#x\r\nlast",
-    "﻿first\nsecond",
-    "   \n#only\n\n",
-    "beers\nbeer\n", // header only once; second "beer" is a beer
-    "A,B,C\n,empty first\n  # indented comment\n",
-  ];
-  for (const c of cases) assert.deepEqual(parseList(c), pythonParse(c), JSON.stringify(c));
+test("parseList and unterminatedQuoteLines match the shared fixture", () => {
+  assert.ok(CASES.length >= 20);
+  for (const c of CASES) {
+    assert.deepEqual(parseList(c.input), c.beers, c.name);
+    assert.deepEqual(unterminatedQuoteLines(c.input), c.unterminated, c.name);
+  }
+});
+
+test("parseList still matches send_beer.parse_beers when both run on the fixture (live cross-check)", () => {
+  const out = execFileSync("python3", ["-c",
+    "import sys, json; sys.path.insert(0, sys.argv[1]); import send_beer; cases = json.load(sys.stdin)['cases']; print(json.dumps([send_beer.parse_beers(c['input']) for c in cases]))",
+    join(ROOT, "src")], { input: readFileSync(join(ROOT, "tests", "fixtures", "parse_cases.json")) });
+  assert.deepEqual(JSON.parse(out.toString()), CASES.map((c) => parseList(c.input)));
 });
 
 test("checkList: exactly 24 or a plain refusal that quotes no beer", () => {
@@ -90,6 +87,9 @@ test("checkList: exactly 24 or a plain refusal that quotes no beer", () => {
   assert.match(checkList(list.concat(["x"]).join("\n")).error, /has 25 beers/);
   const long = list.slice(); long[4] = "x".repeat(101);
   assert.match(checkList(long.join("\n")).error, /^Line 5 of the list is too long/);
+  const open = checkList(['"Never closed', ...list.slice(1)].join("\n"));
+  assert.match(open.error, /^Line 1 of the list starts with a double quote that is never closed on the same line/);
+  assert.ok(!open.error.includes("Never closed"));
   assert.equal(validBeerName("x".repeat(100)), true);
   assert.equal(validBeerName("Brew" + String.fromCharCode(0x200b)), false);
   assert.equal(validBeerName(" "), false);
@@ -122,4 +122,17 @@ test("rankBeers: by average, then count, ties share a place, no-review beers las
   assert.deepEqual(rows.map((r) => [r.rank, r.day, r.count, r.avg]), [
     [1, 2, 1, 5], [2, 4, 3, 4], [3, 1, 2, 4], [3, 3, 2, 4], [5, 6, 1, 2], [null, 5, 0, null],
   ]);
+});
+
+test("one archive cutoff: only season.js computes it, and no page text promises 'Jan 1'", () => {
+  // The rules finish a season at 00:00 UTC Jan 1 (6 pm Central Dec 31). Every
+  // page decision calls seasonFinished(); member-facing text names that instant.
+  const files = ["calendar.js", "reviews.js", "organizer.js", "backup.js", "fb.js", "index.html", "organizer.html", "how-to.html"];
+  for (const f of files) {
+    const text = readFileSync(join(ROOT, "site", f), "utf8");
+    assert.ok(!/Date\.UTC\([^)]*\+ 1, 0, 1/.test(text), `${f} computes its own cutoff`);
+    assert.ok(!/\bJan 1\b/.test(text), `${f} says "Jan 1"`);
+  }
+  assert.equal(seasonFinished(Y, Date.UTC(Y + 1, 0, 1) - 1), false);
+  assert.equal(seasonFinished(Y, Date.UTC(Y + 1, 0, 1)), true);
 });

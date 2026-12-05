@@ -36,6 +36,9 @@ Walking skeleton: one daily job reads the list, sends the beer for two days ahea
 
 ## Parked (needs owner decision)
 
+- v2: `ADMIN_READS_RUNNING_SEASON` (provisional false: admins see running-season reviews only after posting, like everyone; backups during the season leave those days out and say so). True would give complete December backups and let admins read reviews before posting.
+- v2 + schedule-fix: when `schedule-fix` lands, `src/daily.py` `announce()` should call `send_beer.stand_down(year)` before loading `BEERS_URL` (one line); the trial merge of both branches is clean.
+
 - v2: which order the organizer page offers first ("Shuffle for me" is the provisional default).
 - v2: archive cutoff (provisional: Jan 1, 00:00 UTC) and season rollover (provisional: Nov 1 Central).
 - v2: admin backup read covers running-season reviews by list (EXPOSURE test). Keep, or limit to finished seasons and accept December backups without the current reviews?

@@ -201,6 +201,20 @@ for (const [engineName, engine, device] of ENGINES) {
       const items = await page.locator("#org-days li").allInnerTexts();
       assert.equal(items.length, 24);
       assert.ok(items.every((t) => /not revealed/.test(t)), "all 24 not revealed");
+      // Item 1: after saving, the page has terminated and reloaded its Firestore
+      // instance, so the SDK cache holds none of the saved beers.
+      const fromCache = await page.evaluate(async (y) => {
+        const c = await (await import("/fb.js")).connect();
+        const out = [];
+        for (let d = 1; d <= 24; d++) {
+          try {
+            const snap = await c.F.getDocFromCache(c.F.doc(c.db, "seasons", String(y), "beers", String(d)));
+            out.push(snap.exists() ? snap.data().name : null);
+          } catch (e) { out.push(null); }
+        }
+        return out;
+      }, FUTURE);
+      assert.deepEqual(fromCache.filter(Boolean), [], "saved beers readable from the SDK cache after saving");
       const shuffledOrder = await storedList(FUTURE);
       assert.deepEqual([...shuffledOrder].sort(), [...PASTED(FUTURE)].sort(), "same 24 beers stored");
       assert.notDeepEqual(shuffledOrder, PASTED(FUTURE), "shuffled (1 in 24! chance of a false failure)");
@@ -364,6 +378,15 @@ for (const [engineName, engine, device] of ENGINES) {
       await waitIn(rv(page), "This season is finished, so everyone's reviews are open.");
       await waitIn(rv(page), "average from 2 reviews");
       assert.equal(await rv(page).locator(".avg .big").textContent(), "4.5");
+      // Item 9: writing a late review in a finished season does not claim the
+      // others appear after posting (they are already open); Cancel goes back.
+      if (PAST >= new Date().getUTCFullYear() - 1) {
+        await rv(page).getByRole("button", { name: "Write your review" }).click();
+        await waitIn(rv(page), "Your rating");
+        assert.ok(!(await rv(page).innerText()).includes("appear after you post yours"));
+        await rv(page).getByRole("button", { name: "Cancel" }).click();
+        await waitIn(rv(page), "average from 2 reviews");
+      }
       await page.locator("#dlg form[method=dialog] button").click();
       await page.click("#rank-btn");
       await page.waitForSelector("#rank-list li", { timeout: 20000 });
@@ -429,6 +452,16 @@ for (const [engineName, engine, device] of ENGINES) {
       assert.equal(b.reviews.length, 1);
       assert.equal(b.reviews[0].name, "Tester A");
       await waitIn(page.locator("#org-backup-msg"), "Backup downloaded: 24 revealed beers in 2 years, 1 review, 1 member.");
+      // ADMIN_READS_RUNNING_SEASON false: running-season days the admin has not posted on are named as left out.
+      const S = seasonNow();
+      const leftDays = [];
+      for (let d = 1; d <= 24; d++) if (revealAt(S, d) <= Date.now()) leftDays.push(d);
+      if (running(S) && leftDays.length) {
+        const m = await page.locator("#org-backup-msg").textContent();
+        assert.ok(m.includes(`Not included: reviews of ${S} for ${leftDays.map((d) => "Dec " + d).join(", ")}, because an organizer can read a running season's reviews of a day only after posting their own review for that day`), m);
+        assert.deepEqual(b.notIncluded.runningSeasonReviews.map((x) => [x.year, x.days]), [[S, leftDays]]);
+        console.log(`# ${engineName}: backup names ${leftDays.length} running-season days as left out`);
+      }
       await context.close();
     } finally { await browser.close(); }
   });

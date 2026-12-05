@@ -25,7 +25,11 @@ export function revealDateLabel(year, day) {
 }
 
 // Archive cutoff: a season is finished from 00:00 UTC on Jan 1 of the next
-// year (6:00 pm Central on Dec 31). Mirrors seasonFinished() in firestore.rules.
+// year, which is 6:00 pm Central on Dec 31. The rules use the same instant
+// (seasonFinished() in firestore.rules). Every page decision about "finished"
+// goes through this one function; user-facing text says "Dec 31 at 6:00 pm
+// Central", not "Jan 1".
+export const FINISHED_LABEL = "Dec 31 at 6:00 pm Central";
 export function seasonFinished(year, now) {
   return now >= Date.UTC(year + 1, 0, 1);
 }
@@ -59,44 +63,60 @@ export function seasonRunning(year, now) {
 }
 
 // ---------- beer list parsing (same rules as parse_beers in src/send_beer.py) ----------
+// One beer per physical line (CRLF, LF or a lone CR). A leading BOM on the text
+// is dropped. Each line's first CSV field is taken with Python csv quoting; a
+// quote never continues onto the next line, and an unterminated quote is
+// refused by checkList. The field is trimmed of control characters, space
+// separators, U+2028, U+2029 and U+FEFF at both ends. Blank results and lines
+// starting with # are skipped; a first line of beer, beers or name is a header.
+// tests/fixtures/parse_cases.json is read by the JS and the Python tests.
 
 const HEADER_WORDS = new Set(["beer", "beers", "name"]);
+const TRIM = /^[\p{Cc}\p{Zs}\u2028\u2029\uFEFF]+|[\p{Cc}\p{Zs}\u2028\u2029\uFEFF]+$/gu;
 
-// First CSV field of one line, with Python csv module quoting ("" is a quote).
+// [first CSV field of one line, quote closed?]
 function firstField(line) {
   if (!line.startsWith('"')) {
     const i = line.indexOf(",");
-    return i < 0 ? line : line.slice(0, i);
+    return [i < 0 ? line : line.slice(0, i), true];
   }
   let out = "";
   for (let i = 1; i < line.length; i++) {
     const c = line[i];
     if (c === '"') {
       if (line[i + 1] === '"') { out += '"'; i++; continue; }
-      // Closing quote; Python keeps anything up to the next comma as well.
       const rest = line.slice(i + 1);
       const j = rest.indexOf(",");
-      return out + (j < 0 ? rest : rest.slice(0, j));
+      return [out + (j < 0 ? rest : rest.slice(0, j)), true];
     }
     out += c;
   }
-  return out;
+  return [out, false];
 }
 
-// Plain text (one per line) or CSV (first column). Blank lines and lines
-// starting with # are ignored; a first line of "beer", "beers" or "name" is a
-// header. Returns the cleaned names in order.
+function parseLines(text) {
+  let t = String(text);
+  if (t.startsWith("\uFEFF")) t = t.slice(1);
+  const found = [];
+  t.split(/\r\n|\r|\n/).forEach((line, idx) => {
+    if (line === "") return;
+    const [field, closed] = firstField(line);
+    const cell = field.replace(TRIM, "");
+    if (!cell || cell.startsWith("#")) return;
+    if (!found.length && HEADER_WORDS.has(cell.toLowerCase())) return;
+    found.push({ line: idx + 1, cell, closed });
+  });
+  return found;
+}
+
+// Plain text (one per line) or CSV (first column). Returns the cleaned names in order.
 export function parseList(text) {
-  const beers = [];
-  const lines = String(text).replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
-  for (const line of lines) {
-    if (line === "") continue;
-    const cell = firstField(line).trim();
-    if (!cell || cell.startsWith("#")) continue;
-    if (!beers.length && HEADER_WORDS.has(cell.toLowerCase())) continue;
-    beers.push(cell);
-  }
-  return beers;
+  return parseLines(text).map((x) => x.cell);
+}
+
+// Line numbers whose opening double quote never closes on the same line.
+export function unterminatedQuoteLines(text) {
+  return parseLines(text).filter((x) => !x.closed).map((x) => x.line);
 }
 
 // Beer names: 1..100 characters, at least one visible character, no control
@@ -112,6 +132,10 @@ export function validBeerName(n) {
 // Checks a pasted list. Returns { beers } or { error } with a plain message.
 // The message never quotes a beer name (the organizer may not want to see one).
 export function checkList(text) {
+  const open = unterminatedQuoteLines(text);
+  if (open.length) {
+    return { error: `Line ${open.join(", ")} of the list ${open.length === 1 ? "starts" : "start"} with a double quote that is never closed on the same line. Remove the quote or close it.` };
+  }
   const beers = parseList(text);
   if (beers.length !== DAYS) {
     return { error: `The list has ${beers.length} ${beers.length === 1 ? "beer" : "beers"}. It needs exactly ${DAYS}. Blank lines and lines starting with # are ignored.` };

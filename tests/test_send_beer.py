@@ -10,6 +10,9 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/, for netblock
+import netblock  # noqa: E402,F401  (no network in any unit test)
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -100,6 +103,10 @@ class RunTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # A BEERS_URL season (no Firestore list), as every season was before v2.
+        self.status = mock.patch("send_beer.firestore_status", return_value="none")
+        self.status.start()
+        self.addCleanup(self.status.stop)
 
     def run_main(self, *argv):
         out, err = io.StringIO(), io.StringIO()

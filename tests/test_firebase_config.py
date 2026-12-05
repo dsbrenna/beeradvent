@@ -6,6 +6,10 @@ import re
 import unittest
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/, for netblock
+import netblock  # noqa: E402,F401  (no network in any unit test)
+
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "site" / "firebase-config.js"
 FIXTURE = ROOT / "tests" / "js" / "fixtures" / "firebase-config.placeholder.js"

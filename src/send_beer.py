@@ -10,11 +10,11 @@ BEER_ORDER=listed uses the list order as given (line 1 = Dec 1) instead of shuff
 """
 
 import argparse
-import csv
-import io
 import os
 import random
+import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,23 +56,94 @@ def read_source(source):
         raise BeerError(f"Could not read beer list from {source}: {e}") from e
 
 
-def parse_beers(text):
-    """Parse plain text (one per line) or CSV (first column) into a clean list."""
-    beers = []
-    for row in csv.reader(io.StringIO(text)):
-        if not row:
+# ---- list parsing: the same rules as parseList() in site/season.js ----
+# One beer per physical line. Line ends are CRLF, LF or a lone CR. A leading
+# BOM on the text is dropped. Each line's first CSV field is taken (Python csv
+# quoting: a field that starts with a double quote runs to the closing quote,
+# "" is a literal quote, anything after the closing quote up to the next comma
+# is kept). A quote is never continued onto the next line: an unterminated
+# quote is reported by unterminated_quote_lines() and refused by load_beers().
+# The field is then trimmed of control characters, space separators, U+2028,
+# U+2029 and U+FEFF at both ends. Blank results and lines starting with # are
+# skipped; a first line of beer, beers or name is a header.
+# tests/fixtures/parse_cases.json holds inputs and the expected output, read by
+# both tests/test_parse_parity.py and tests/js/season.test.mjs.
+
+
+def _trimmable(ch):
+    return unicodedata.category(ch) in ("Cc", "Zs") or ch in (chr(0x2028), chr(0x2029), chr(0xFEFF))
+
+
+def _trim(cell):
+    start, end = 0, len(cell)
+    while start < end and _trimmable(cell[start]):
+        start += 1
+    while end > start and _trimmable(cell[end - 1]):
+        end -= 1
+    return cell[start:end]
+
+
+def _first_field(line):
+    """(first CSV field, quote_closed) for one physical line."""
+    if not line.startswith('"'):
+        i = line.find(",")
+        return (line if i < 0 else line[:i]), True
+    out = []
+    i = 1
+    while i < len(line):
+        c = line[i]
+        if c == '"':
+            if line[i + 1:i + 2] == '"':
+                out.append('"')
+                i += 2
+                continue
+            rest = line[i + 1:]
+            j = rest.find(",")
+            return "".join(out) + (rest if j < 0 else rest[:j]), True
+        out.append(c)
+        i += 1
+    return "".join(out), False
+
+
+def _lines(text):
+    if text.startswith(chr(0xFEFF)):
+        text = text[1:]
+    return re.split(r"\r\n|\r|\n", text)
+
+
+def _parse(text):
+    """[(line number, cell, quote_closed)] for every beer line."""
+    found = []
+    for n, line in enumerate(_lines(text), 1):
+        if line == "":
             continue
-        cell = row[0].strip()
+        field, closed = _first_field(line)
+        cell = _trim(field)
         if not cell or cell.startswith("#"):
             continue
-        if not beers and cell.lower() in HEADER_WORDS:
+        if not found and cell.lower() in HEADER_WORDS:
             continue
-        beers.append(cell)
-    return beers
+        found.append((n, cell, closed))
+    return found
+
+
+def parse_beers(text):
+    """Plain text (one per line) or CSV (first column) into a clean list."""
+    return [cell for _, cell, _ in _parse(text)]
+
+
+def unterminated_quote_lines(text):
+    """Line numbers of beer lines whose opening double quote never closes."""
+    return [n for n, _, closed in _parse(text) if not closed]
 
 
 def load_beers(source):
-    beers = parse_beers(read_source(source))
+    text = read_source(source)
+    open_quotes = unterminated_quote_lines(text)
+    if open_quotes:
+        lines = ", ".join(str(n) for n in open_quotes)
+        raise BeerError(f"Line {lines} of the beer list starts with a double quote that is never closed on the same line")
+    beers = parse_beers(text)
     if len(beers) != DAYS:
         raise BeerError(f"Expected exactly {DAYS} beers, found {len(beers)} in {source}")
     return beers
@@ -121,6 +192,20 @@ def lead_words(lead=None):
 def announcement(day, beer):
     """Push message body for the beer of Dec `day`."""
     return f"Beer for Dec {day} ({lead_words()}): {beer}"
+
+
+def firestore_status(year):
+    """Whether `year` has a Firestore list; see firestore_beer.season_status.
+    Imported here lazily (firestore_beer imports this module)."""
+    import firestore_beer
+    return firestore_beer.season_status(year)
+
+
+def stand_down(year):
+    """True when `year` has a Firestore list, so nothing may be announced or
+    published from BEERS_URL for it (a stale list there would show or push the
+    wrong names). For callers such as the daily job on branch schedule-fix."""
+    return firestore_status(year) == "firestore"
 
 
 def today_chicago():
@@ -201,6 +286,18 @@ def run(argv=None):
         print(f"{run_date.isoformat()}: nothing to send (reveal date {target.isoformat()} is outside Dec 1 to 24)")
         return 0
 
+    # A year with a Firestore list is announced by src/firestore_beer.py, never
+    # from BEERS_URL. If the check cannot be completed, BEERS_URL is used as
+    # before (so a running BEERS_URL season keeps its push); with BEERS_URL
+    # removed (the runbook step for Firestore years) nothing is sent.
+    status = firestore_status(target.year)
+    if status == "firestore":
+        print(f"{target.year} has a Firestore list; nothing is sent from BEERS_URL")
+        return 0
+    if status == "unknown":
+        if not os.environ.get("BEERS_URL", "").strip():
+            raise BeerError(f"Could not check Firestore for a {target.year} list and BEERS_URL is not set; nothing was sent")
+        print(f"Warning: could not check Firestore for a {target.year} list; using BEERS_URL", file=sys.stderr)
     beers = load_beers(require_env("BEERS_URL"))
     beer = beer_for_day(beers, day, seed)
     deliver(f"Beer Advent Day {day}", announcement(day, beer), args.dry_run)

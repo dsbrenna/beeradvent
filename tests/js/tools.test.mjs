@@ -72,6 +72,11 @@ test("backup: an admin gets every revealed beer, members and reviews, and never 
     if (revealAt(CY, d) > now) assert.ok(!text.includes(NAME(CY, d)), "unrevealed current-year beer in backup: day " + d);
   }
   assert.equal(b.notIncluded.unrevealedBeers, 24 + (24 - cyOpen));
+  // ADMIN_READS_RUNNING_SEASON false: running-season days the admin has not posted on are listed, with the reason.
+  const runningNow = cyOpen > 0 && Date.now() < Date.UTC(CY + 1, 0, 1);
+  const expectLeft = runningNow ? [{ year: CY, days: Array.from({ length: cyOpen }, (_, i) => i + 1), reason: b.notIncluded.runningSeasonReviews[0]?.reason }] : [];
+  assert.deepEqual(b.notIncluded.runningSeasonReviews, expectLeft);
+  if (runningNow) assert.match(expectLeft[0].reason, /only after posting their own review for that day/);
   assert.deepEqual(b.members, { admin1: { name: "Tester Admin" }, alice: { name: "Tester A" }, bob: { name: "Tester B" } });
   assert.ok(!text.includes("0".repeat(64)), "invite hashes are not copied into the backup");
   assert.equal(b.reviews.length, 3);
@@ -97,7 +102,9 @@ test("restore: backup -> empty emulator -> same data, original timestamps, and t
   const dry = execFileSync("python3", [join(ROOT, "scripts", "restore_backup.py"), file, "--project", PROJECT, "--dry-run"]).toString();
   assert.match(dry, /\[dry-run\] would write/);
   assert.ok(!dry.includes("Invented Brew") && !dry.includes("Tester"), "dry run prints counts only");
-  const out = execFileSync("python3", [join(ROOT, "scripts", "restore_backup.py"), file, "--emulator", EMU, "--project", PROJECT]).toString();
+  // Admins only with --admins and a typed "yes".
+  const out = execFileSync("python3", [join(ROOT, "scripts", "restore_backup.py"), file, "--emulator", EMU, "--project", PROJECT, "--admins"], { input: "yes\n" }).toString();
+  assert.match(out, /These uids would become admins/);
   console.log("# " + out.trim());
   let back;
   await env.withSecurityRulesDisabled(async (ctx) => {
@@ -109,10 +116,44 @@ test("restore: backup -> empty emulator -> same data, original timestamps, and t
     assert.equal((await getDoc(doc(f, "admins", "admin1"))).exists(), true);
   });
   // Same content (exportedAt differs).
-  assert.deepEqual({ ...back, exportedAt: 0 }, { ...b, exportedAt: 0 });
+  // The read-back runs with rules off, so it leaves no running-season day out.
+  const strip = (x) => ({ ...x, exportedAt: 0, notIncluded: { ...x.notIncluded, runningSeasonReviews: [] } });
+  assert.deepEqual(strip(back), strip(b));
   // Rules on restored data: a restored member reads the finished season; a signed-out visitor reads revealed beers only.
   await assertSucceeds(getDocs(collection(env.authenticatedContext("alice").firestore(), "years", String(PAST), "days", "24", "reviews")));
   await assertSucceeds(getDoc(doc(env.unauthenticatedContext().firestore(), "seasons", String(PAST), "beers", "3")));
+});
+
+test("restore: a doctored backup (admins added, stars out of range, odd uid) is refused whole and nothing is written", async () => {
+  await seedAll();
+  const b = await collectBackup(F, env.authenticatedContext("admin1").firestore(), { uid: "admin1", project: PROJECT });
+  b.admins.push("planted-admin");
+  b.reviews[b.reviews.length - 1].stars = 99;
+  b.members["a/reviews/b"] = { name: "Tester Planted" };
+  const file = join(tmp, "doctored.json");
+  writeFileSync(file, JSON.stringify(b));
+  await env.clearFirestore();
+  const r = spawnSync("python3", [join(ROOT, "scripts", "restore_backup.py"), file, "--emulator", EMU, "--project", PROJECT]);
+  assert.equal(r.status, 1);
+  const err = r.stderr.toString();
+  assert.match(err, /nothing was written/);
+  assert.match(err, /stars are not a whole number 1 to 5/);
+  assert.match(err, /member id 'a\/reviews\/b'/);
+  let count = 0;
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    for (const c of ["seasons", "members", "admins"]) count += (await getDocs(collection(ctx.firestore(), c))).size;
+    count += (await getDocs(collectionGroup(ctx.firestore(), "reviews"))).size;
+  });
+  assert.equal(count, 0, "a refused restore writes nothing");
+  // Without --admins, a valid file never writes an admin.
+  delete b.members["a/reviews/b"];
+  b.reviews[b.reviews.length - 1].stars = 3;
+  writeFileSync(file, JSON.stringify(b));
+  const ok = spawnSync("python3", [join(ROOT, "scripts", "restore_backup.py"), file, "--emulator", EMU, "--project", PROJECT]);
+  assert.equal(ok.status, 0, ok.stderr.toString());
+  let admins = -1;
+  await env.withSecurityRulesDisabled(async (ctx) => { admins = (await getDocs(collection(ctx.firestore(), "admins"))).size; });
+  assert.equal(admins, 0);
 });
 
 test("restore: refuses to run without a clear target, and refuses a real project id on the emulator path", async () => {
@@ -123,6 +164,7 @@ test("restore: refuses to run without a clear target, and refuses a real project
     [["--project", PROJECT], /--emulator HOST:PORT, or --real/],
     [["--project", "some-real-project", "--emulator", EMU], /demo- project id/],
     [["--project", PROJECT, "--emulator", "example.com:8085"], /local host/],
+    [["--project", PROJECT, "--emulator", "127.0.0.1:8085@firestore.googleapis.com"], /local host:port/],
     [["--project", "some-real-project", "--real"], /FIRESTORE_TOKEN/],
     [["--project", PROJECT, "--real", "--emulator", EMU], /not both/],
   ]) {

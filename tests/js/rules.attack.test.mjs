@@ -193,12 +193,12 @@ test("HOLDS: no read of others before posting, by get, by every query shape, or 
   await assertFails(getDocs(query(collectionGroup(b, "reviews"), where("uid", "==", "bob"))));
   await assertFails(getDocs(collection(b, "years")));
   await assertFails(getDocs(collection(b, "years", Y, "days")));
-  // v2 CHANGED: before v2 an admin was not exempt. Now an admin may LIST
-  // reviews (for the backup), so the list succeeds; a single-document get is
-  // still refused until the admin posts.
+  // An admin is not exempt either (ADMIN_READS_RUNNING_SEASON false, the
+  // provisional value). The true setting is tested on a modified copy of the
+  // rules in rules.v2.test.mjs.
   await join("admin1");
-  await assertSucceeds(getDocs(collection(db("admin1"), "years", Y, "days", "5", "reviews")));
-  await assertSucceeds(getDocs(collectionGroup(db("admin1"), "reviews")));
+  await assertFails(getDocs(collection(db("admin1"), "years", Y, "days", "5", "reviews")));
+  await assertFails(getDocs(collectionGroup(db("admin1"), "reviews")));
   await assertFails(getDoc(reviewRef(db("admin1"), "alice")));
   } finally { db = saved; }
 });

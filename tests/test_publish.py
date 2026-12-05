@@ -11,6 +11,9 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/, for netblock
+import netblock  # noqa: E402,F401  (no network in any unit test)
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -32,6 +35,11 @@ class PublishTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"BEERS_URL": self.list_path, "SEED": ""})
         patcher.start()
         self.addCleanup(patcher.stop)
+        # A BEERS_URL season (no Firestore list), as every season was before v2.
+        for target in ("publish.firestore_status", "send_beer.firestore_status"):
+            status = mock.patch(target, return_value="none")
+            status.start()
+            self.addCleanup(status.stop)
 
     def publish(self, d):
         out, err = io.StringIO(), io.StringIO()

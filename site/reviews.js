@@ -16,6 +16,8 @@ const REVIEWS_CONFIG = {
   COMMENT_MAX_CHARS: 500,   // longest comment, in characters
   ADMIN_CAN_DELETE: true,   // uids listed in the admins collection can delete any review
   COMMENT_REQUIRED: false,  // false means stars alone are enough to post
+  ADMIN_READS_RUNNING_SEASON: false, // true: admins may list running-season reviews without
+                                     // posting (complete backups); false: hidden until they post, like everyone
   REVIEWS_OPEN_AT_REVEAL: true, // true: reviews open when the beer is revealed (5 pm Central,
                                 // LEAD_DAYS before its day); false: on the beer's own day
                                 // (midnight Central)
@@ -25,7 +27,7 @@ const REVIEWS_CONFIG = {
 };
 
 import { connect, el, withTimeout, requireOnline, whoAmI } from "./fb.js";
-import { DAYS, rankBeers, seasonFinished } from "./season.js";
+import { DAYS, rankBeers, seasonFinished, FINISHED_LABEL } from "./season.js";
 
 // Display names: mirrors validName() in firestore.rules. At least one visible
 // character; no control or invisible format characters (zero-width space, bidi
@@ -276,7 +278,9 @@ class ReviewsUI {
     );
   }
 
-  renderForm(existing) {
+  // late: writing a review in a finished season, where everyone's reviews are
+  // already open, so the "appear after you post" line would be untrue.
+  renderForm(existing, { late = false } = {}) {
     const editing = Boolean(existing);
     let stars = editing ? existing.stars : 0;
     const err = el("p", { class: "err", role: "alert" });
@@ -302,7 +306,7 @@ class ReviewsUI {
     const recount = () => { count.textContent = `${text.value.length} / ${max}`; };
     text.addEventListener("input", recount);
     const submit = el("button", { type: "submit", class: "primary", text: editing ? "Save changes" : "Post review" });
-    const cancel = editing ? el("button", { type: "button", text: "Cancel", onclick: () => this.load() }) : null;
+    const cancel = editing || late ? el("button", { type: "button", text: "Cancel", onclick: () => this.load() }) : null;
     const form = el("form", { novalidate: true },
       el("label", { id: "rv-stars-heading", text: "Your rating" }),
       el("div", { class: "stars", role: "radiogroup", "aria-labelledby": "rv-stars-heading" }, ...starBtns),
@@ -359,7 +363,7 @@ class ReviewsUI {
 
     this.show(
       el("p", { class: "muted", text: `Posting as ${this.member.name}.` }),
-      editing ? null : el("p", { class: "muted", text: "Everyone else's reviews for this beer appear after you post yours." }),
+      editing || late ? null : el("p", { class: "muted", text: "Everyone else's reviews for this beer appear after you post yours." }),
       form
     );
   }
@@ -418,7 +422,7 @@ class ReviewsUI {
         : el("p", { class: "muted", text: "No reviews for this beer." }),
       el("ul", null, ...items),
       el("div", { class: "row" },
-        lateOk ? el("button", { type: "button", class: "small", text: "Write your review", onclick: () => this.renderForm(null) }) : null,
+        lateOk ? el("button", { type: "button", class: "small", text: "Write your review", onclick: () => this.renderForm(null, { late: true }) }) : null,
         el("button", { type: "button", class: "small", text: "Refresh", onclick: () => this.load() })),
       err
     );
@@ -442,7 +446,7 @@ class ReviewsUI {
 // ---------- organizer link and per-year ranking ----------
 
 // Ranking of a year's beers by average stars, under the calendar.
-// Finished season (from Jan 1 of the next year): every review of the year,
+// Finished season (from Dec 31 at 6 pm Central, 00:00 UTC on the 1st): every review of the year,
 // readable by every member (24 queries, one per day, on "Show ranking").
 // Current season: only the beers this person has reviewed, because the others'
 // reviews are hidden until you post yours (one read per open door to check
@@ -499,7 +503,7 @@ class Ranking {
     }
     const note = this.finished()
       ? "Every review of this season, ranked by average stars."
-      : "Only the beers you have reviewed are ranked until the season ends. From Jan 1 everyone's reviews are open to the group.";
+      : `Only the beers you have reviewed are ranked until the season ends. From ${FINISHED_LABEL} everyone's reviews are open to the group.`;
     this.show(heading, el("p", { text: note }),
       el("button", { type: "button", id: "rank-btn", text: "Show ranking", onclick: () => this.load() }));
   }

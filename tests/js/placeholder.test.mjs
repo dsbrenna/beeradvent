@@ -97,21 +97,19 @@ test("guard control: a request to a real Firebase API host is blocked in the bro
 test("committed real config on localhost WITHOUT ?emulator=1: any Firebase call is blocked by the guard", async () => {
   // This is the fall-through a test could hit by forgetting the emulator flag.
   // The page would talk to the real project; the guard must stop it in the browser.
+  // v2: the calendar's first call is the Firestore season check. With it blocked
+  // the page cannot confirm the year has no Firestore list, so it shows no
+  // revealed.json names (item 2 of the v2 fix pass) and says it could not reach
+  // the server. Before v2 this test joined through a door; there is none now.
   const port = await site({ config: "committed" });
   const browser = await chromium.launch();
   try {
     const page = await (await browser.newContext({ ...devices["Pixel 7"] })).newPage();
     await page.goto(`http://127.0.0.1:${port}/`);
-    await page.waitForSelector("#grid button.door.open");
-    await page.locator('#grid button[aria-label^="December 1"]').click();
-    await page.waitForSelector("#dlg[open] #rv:not([hidden])", { timeout: 20000 });
-    await page.locator("#rv").getByText("Display name").waitFor({ timeout: 20000 });
-    await page.fill("#rv-name", "Tester G");
-    await page.fill("#rv-pass", "made up guard test passcode");
-    await page.locator("#rv").getByRole("button", { name: "Join" }).click();
-    await page.locator("#rv").getByText("Could not join.").waitFor({ timeout: 30000 });
+    await page.locator("#notice").getByText("Could not reach the server.").waitFor({ timeout: 30000 });
+    assert.equal(await page.locator("#grid button.door.open").count(), 0);
     const hits = forbiddenHits.splice(0);
-    console.log("# blocked real-project requests:", hits.map((u) => new URL(u).hostname).join(", "));
-    assert.ok(hits.some((u) => new URL(u).hostname === "identitytoolkit.googleapis.com"), "sign-in attempt was caught");
+    console.log("# blocked real-project requests:", [...new Set(hits.map((u) => new URL(u).hostname))].join(", "));
+    assert.ok(hits.some((u) => new URL(u).hostname === "firestore.googleapis.com"), "the Firestore check was caught");
   } finally { await browser.close(); }
 });

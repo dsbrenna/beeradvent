@@ -26,7 +26,11 @@ export function buildPreview({ config = "placeholder", date = PREVIEW_DATE } = {
   else if (config === "placeholder") cpSync(join(ROOT, "tests", "js", "fixtures", "firebase-config.placeholder.js"), join(dir, "firebase-config.js"));
   else if (config !== "committed") throw new Error("unknown config " + config);
   execFileSync("python3", [join(ROOT, "src", "publish.py"), "--out", dir, "--date", date], {
-    env: { ...process.env, BEERS_URL: join(ROOT, "beers.example.txt"), BEER_ORDER: "listed", SEED: "" },
+    // publish.py checks Firestore for a list of that year (v2 stand-down). In
+    // tests it must never reach a real project: a demo- project on a closed
+    // local port makes the check "unknown", so publish uses BEERS_URL as before.
+    env: { ...process.env, BEERS_URL: join(ROOT, "beers.example.txt"), BEER_ORDER: "listed", SEED: "",
+      FIREBASE_PROJECT: "demo-beeradvent", FIRESTORE_BASE: "http://127.0.0.1:9" },
     stdio: "ignore",
   });
   return dir;

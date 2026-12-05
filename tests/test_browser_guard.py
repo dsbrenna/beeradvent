@@ -10,6 +10,10 @@ from pathlib import Path
 JS = Path(__file__).resolve().parent / "js"
 
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/, for netblock
+import netblock  # noqa: E402,F401  (no network in any unit test)
+
 class BrowserGuardTests(unittest.TestCase):
     def test_no_test_imports_browser_engines_from_playwright(self):
         for f in sorted(JS.glob("*.mjs")):
@@ -26,6 +30,20 @@ class BrowserGuardTests(unittest.TestCase):
             text = f.read_text(encoding="utf-8")
             if f.name != "helpers.mjs" and re.search(r"\b(chromium|webkit)\.launch\(", text):
                 self.assertIn("afterEach(assertNoForbiddenRequests)", text, f.name)
+
+    def test_preview_build_never_checks_a_real_project(self):
+        text = (JS / "helpers.mjs").read_text(encoding="utf-8")
+        self.assertIn('FIREBASE_PROJECT: "demo-beeradvent"', text)
+        self.assertIn('FIRESTORE_BASE: "http://127.0.0.1:9"', text)
+        # No test spawns the daily scripts any other way.
+        for f in sorted(JS.glob("*.mjs")):
+            if f.name == "helpers.mjs":
+                continue
+            t = f.read_text(encoding="utf-8")
+            for script in ("publish.py", "send_beer.py"):
+                self.assertNotRegex(t, r"[\"']src[\"'],\s*[\"']" + script.replace(".", r"\.") + r"[\"']", f"{f.name} runs {script} directly")
+            if "firestore_beer.py" in t:
+                self.assertIn("FIRESTORE_BASE", t, f"{f.name} runs firestore_beer.py without FIRESTORE_BASE")
 
     def test_guard_blocks_the_named_hosts(self):
         text = (JS / "helpers.mjs").read_text(encoding="utf-8")

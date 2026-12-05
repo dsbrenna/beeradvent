@@ -183,9 +183,15 @@ test("revealed beers of a running season are locked; finished seasons can be fix
       if (Math.abs(revealAt(CY, d) - Date.now()) < 60000) continue;
       const ref = beerRef(db("admin1"), CY, d);
       if (revealAt(CY, d) <= Date.now()) { await assertFails(setDoc(ref, beer(CY, d, "Changed"))); await assertFails(deleteDoc(ref)); locked++; }
-      else { await assertSucceeds(setDoc(ref, beer(CY, d, "Changed"))); open++; }
+      else {
+        // Item 7: replacing an unrevealed beer blind is allowed; deleting it is
+        // not (it would leave an empty door on its day).
+        await assertSucceeds(setDoc(ref, beer(CY, d, "Changed")));
+        await assertFails(deleteDoc(ref));
+        open++;
+      }
     }
-    console.log(`# running season: ${locked} revealed days locked, ${open} unrevealed days writable`);
+    console.log(`# running season: ${locked} revealed days locked, ${open} unrevealed days replaceable but not deletable`);
   } else {
     console.log("# current season not running now: lock of revealed days not exercised");
   }
@@ -310,7 +316,7 @@ test("archive: in the running season, 'post yours first' still holds under the r
 
 // ---------- admin backup reads ----------
 
-test("backup: an admin can list all members and every review (collection group); nobody else can", async () => {
+test("backup (ADMIN_READS_RUNNING_SEASON false): an admin lists members and finished-season reviews per day; no collection group", async () => {
   await join("alice");
   await join("bob");
   await seedReview("alice", PAST, 5);
@@ -318,29 +324,82 @@ test("backup: an admin can list all members and every review (collection group);
   const a = db("admin1");
   const members = await assertSucceeds(getDocs(collection(a, "members")));
   assert.equal(members.size, 2);
-  const all = await assertSucceeds(getDocs(collectionGroup(a, "reviews")));
-  assert.equal(all.size, 2);
+  // The admin is not a member here, so this read comes from the admin clause.
+  const s5 = await assertSucceeds(getDocs(collection(a, "years", String(PAST), "days", "5", "reviews")));
+  assert.equal(s5.size, 1);
+  await assertSucceeds(getDocs(collection(a, "years", String(PAST - 1), "days", "6", "reviews")));
+  await assertFails(getDocs(collectionGroup(a, "reviews")), "no collection group while the switch is false");
   await assertFails(getDocs(collection(db("alice"), "members")));
   await assertFails(getDocs(collectionGroup(db("alice"), "reviews")));
   await assertFails(getDocs(collectionGroup(anon(), "reviews")));
-  // Admins still cannot list invites or admins, or write members.
   await assertFails(getDocs(collection(a, "invites")));
   await assertFails(getDocs(collection(a, "admins")));
   await assertFails(updateDoc(doc(a, "members", "alice"), { name: "Renamed" }));
 });
 
-test("EXPOSURE: the admin list read covers the running season: an admin can read reviews before posting (by list only)", async () => {
-  // Known and accepted for the backup (see CLAUDE.md). A single-doc get is still refused.
+test("HOLDS (ADMIN_READS_RUNNING_SEASON false): an admin cannot read running-season reviews before posting, by any list", async () => {
   await join("alice");
+  await join("admin1");
   const days = [];
   for (let d = 1; d <= 24; d++) if (revealAt(CY, d) < Date.now() - 60000) days.push(d);
-  if (!running(CY) || !days.length) { console.log("# no running-season day now; exposure not exercised"); return; }
+  if (!running(CY) || !days.length) { console.log("# no running-season day now; not exercised"); return; }
   const d = days[0];
   await assertSucceeds(reviewAs("alice", CY, d));
   const a = db("admin1");
-  const s = await assertSucceeds(getDocs(collection(a, "years", String(CY), "days", String(d), "reviews")));
-  assert.equal(s.size, 1);
-  await assertFails(getDoc(doc(a, "years", String(CY), "days", String(d), "reviews", "alice")));
+  const col = collection(a, "years", String(CY), "days", String(d), "reviews");
+  await assertFails(getDocs(col));
+  await assertFails(getDocs(query(col, where("uid", "==", "alice"))));
+  await assertFails(getDocs(collectionGroup(a, "reviews")));
+  await assertFails(getDoc(doc(col, "alice")));
+  // After posting, the admin reads that day like any member.
+  await assertSucceeds(reviewAs("admin1", CY, d));
+  await assertSucceeds(getDocs(col));
+  console.log(`# running season ${CY}, day ${d}: admin refused until posting`);
+});
+
+test("ADMIN_READS_RUNNING_SEASON true (modified copy of the rules): an admin lists every review, running season included", async () => {
+  const on = RULES.replace("function adminReadsRunningSeason() { return false; }", "function adminReadsRunningSeason() { return true; }");
+  assert.notEqual(on, RULES);
+  const e2 = await initializeTestEnvironment({ projectId: "demo-rules-v2-adminread", firestore: { rules: on } });
+  try {
+    await e2.withSecurityRulesDisabled(async (ctx) => {
+      const f = ctx.firestore();
+      await setDoc(doc(f, "admins", "admin1"), {});
+      for (const [y, d] of [[PAST, 5], [CY, 1]]) {
+        await setDoc(doc(f, "years", String(y), "days", String(d), "reviews", "alice"), {
+          uid: "alice", name: "Tester A", year: y, day: d, stars: 4, comment: "", created: Timestamp.now(), updated: Timestamp.now(),
+        });
+      }
+    });
+    const a = e2.authenticatedContext("admin1").firestore();
+    const all = await assertSucceeds(getDocs(collectionGroup(a, "reviews")));
+    assert.equal(all.size, 2);
+    await assertSucceeds(getDocs(collection(a, "years", String(CY), "days", "1", "reviews")));
+    await assertFails(getDoc(doc(a, "years", String(CY), "days", "1", "reviews", "alice")), "single get still refused");
+    await assertFails(getDocs(collectionGroup(e2.authenticatedContext("alice").firestore(), "reviews")));
+  } finally { await e2.clearFirestore(); await e2.cleanup(); }
+});
+
+test("seasonFinished() is pinned: exact text, used only where intended, and probed in the rules engine every day", async () => {
+  // A change that opened the running season early (for example comparing with
+  // the wrong year) would otherwise only show up from Nov 29 to Dec 31.
+  const FN = "function seasonFinished(y) { return request.time >= timestamp.date(y + 1, 1, 1); }";
+  assert.equal(RULES.split(FN).length, 2, "seasonFinished() text changed: update the tests and season.js together");
+  assert.equal((RULES.match(/function seasonFinished\(/g) || []).length, 1);
+  // Probe: the same function in the engine, on a throwaway path added only to this copy.
+  const probe = RULES.replace(/\n  \}\n\}\s*$/, "\n    match /probe/{y} { allow get: if seasonFinished(int(y)); }\n  }\n}\n");
+  assert.notEqual(probe, RULES, "probe not inserted");
+  const e3 = await initializeTestEnvironment({ projectId: "demo-rules-v2-probe", firestore: { rules: probe } });
+  try {
+    const f = e3.unauthenticatedContext().firestore();
+    await assertSucceeds(getDoc(doc(f, "probe", String(CY - 1))), "last year is finished");
+    await assertSucceeds(getDoc(doc(f, "probe", String(CY - 5))));
+    await assertFails(getDoc(doc(f, "probe", String(CY))), "this year is never finished before next Jan 1");
+    await assertFails(getDoc(doc(f, "probe", String(CY + 1))));
+  } finally { await e3.cleanup(); }
+  // The page uses the same instant.
+  const { seasonFinished } = await import("../../site/season.js");
+  for (const y of [CY - 1, CY, CY + 1]) assert.equal(seasonFinished(y, Date.now()), Date.now() >= Date.UTC(y + 1, 0, 1));
 });
 
 test("HOLDS: the backup cannot include an unrevealed beer: the admin's reads of next year's list all fail", async () => {
